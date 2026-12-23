@@ -62,6 +62,7 @@ import {
   PREVIEW_STATUS_PENDING
 } from '../../../lib/termInfoDigest.mjs'
 import { orderImagesByTemplate, requestedTemplateFromScene, isListQuestion } from '../../../lib/resultTables.mjs'
+import { groundQuestionInScene } from '../../../lib/sceneContext.mjs'
 import { questionKinds } from '../../../lib/queryTypes.mjs'
 import { classifyComplexity } from '../../../lib/guidanceCards.mjs'
 import { linkifyKnownTerms, linkifyCounts } from '../../../lib/followOns.mjs'
@@ -12077,6 +12078,19 @@ export async function POST(request) {
 
     sendEvent('status', { message: 'Thinking...', phase: 'llm' })
 
+    // A question that points at the viewer ("the neuron I have selected", "what
+    // is in my scene") has that phrase replaced by the ids the scene supplies,
+    // so it reads exactly like a question that named its subject by id. See
+    // lib/sceneContext.mjs. Only the harness sees the rewritten wording; the
+    // transcript keeps what the user typed.
+    const grounded = groundQuestionInScene(message, scene, {
+      hasPriorTerms: Array.isArray(priorContext?.terms) && priorContext.terms.length > 0
+    })
+    if (grounded.reference) {
+      sendEvent('status', { message: grounded.status, phase: 'scene' })
+      try { console.log(`[VFBchat] SCENE | ref=${grounded.reference.kind} ids=${grounded.reference.ids.length} of=${grounded.reference.total}`) } catch { /* best-effort */ }
+    }
+
     try {
       const result = await runRoleHarnessForRequest({
         priorMessages,
@@ -12087,7 +12101,7 @@ export async function POST(request) {
         apiBaseUrl,
         apiKey,
         apiModel,
-        userMessage: message,
+        userMessage: grounded.question,
         scene,
         context: priorContext,
         focus
