@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 
 import { getClientIp } from './lib/clientIp.mjs'
+import { corsHeadersFor, isApiPath, parseExtraOrigins } from './lib/cors.mjs'
 
 // VFBchat defines no React Server Actions ('use server', or a <form action={fn}>) —
 // the chat send path is a plain POST to /api/chat via fetch(). So any request
@@ -14,11 +15,26 @@ import { getClientIp } from './lib/clientIp.mjs'
 // handler, so this never touches real chat traffic; it just stops the crash and
 // the raw stack trace that was landing in the container's stdout for every scan.
 const SERVER_ACTION_HEADER = 'next-action'
+const EXTRA_ORIGINS = parseExtraOrigins(process.env.CORS_EXTRA_ORIGINS)
 
 export function middleware (request) {
   if (request.method === 'POST' && request.headers.has(SERVER_ACTION_HEADER)) {
     console.error(`[VFBchat] FORGED SERVER ACTION REJECTED | path=${request.nextUrl.pathname} | ip=${getClientIp(request)}`)
     return new NextResponse(null, { status: 404 })
+  }
+
+  // VFB's own sites may call /api/* from the browser (see lib/cors.mjs). Other
+  // origins get no CORS headers, so a browser refuses the response as before.
+  if (isApiPath(request.nextUrl.pathname)) {
+    const cors = corsHeadersFor(request.headers.get('origin'), EXTRA_ORIGINS)
+    if (cors) {
+      // Preflight: answered here, it never reaches a route handler.
+      const response = request.method === 'OPTIONS'
+        ? new NextResponse(null, { status: 204 })
+        : NextResponse.next()
+      for (const [name, value] of Object.entries(cors)) response.headers.set(name, value)
+      return response
+    }
   }
   return NextResponse.next()
 }
