@@ -4,6 +4,14 @@ This file summarizes the release notes inferred from git tags (tag message/annot
 
 ---
 
+## v4.2.23
+- VFB sites can now call the chat API from the browser. Any `https` origin on `virtualflybrain.org` is allowed on `/api/*`; credentials are never allowed and other origins are refused as before (#79). This is the first step towards a chat tab in the viewer.
+
+  Also in this release:
+  - Links to the viewer open v3.virtualflybrain.org (#77).
+  - Study and tissue are read from VFBseq cluster names (#78).
+  - The reviewed-docs index includes the download and versioning pages (#76).
+
 ## v4.2.22
 - Rebuild on the patched Node.js 22 base image (22.23.4) for the 21 Oct 2026 Node.js security release, which fixes a Brotli decoder out-of-bounds write (CVE-2026-111497) and TLS hostname-verification bypasses (CVE-2026-106069, CVE-2026-105483). No application changes.
 
