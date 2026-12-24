@@ -4,6 +4,9 @@ This file summarizes the release notes inferred from git tags (tag message/annot
 
 ---
 
+## v4.2.24
+- The chat now answers questions that point at the viewer. When the viewer's chat tab posts a scene and a question refers to the selected item, the term in focus or the one thing loaded ("What is the neuron I have selected?"), that item is used as the subject (#80). Questions about several scene items are not covered yet.
+
 ## v4.2.23
 - VFB sites can now call the chat API from the browser. Any `https` origin on `virtualflybrain.org` is allowed on `/api/*`; credentials are never allowed and other origins are refused as before (#79). This is the first step towards a chat tab in the viewer.
 
