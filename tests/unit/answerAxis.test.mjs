@@ -303,3 +303,22 @@ test('a query with a real count is still offered', () => {
   }
   assert.match(renderShelf(buildShelf(ledger)), /WORTH SAYING/)
 })
+
+test('a direction gets its own partner count, not every connected neuron', () => {
+  const rows = [
+    { id: 'VFB_a', label: '[A](VFB_a)', outputs: 9, inputs: 0 },
+    { id: 'VFB_b', label: '[B](VFB_b)', outputs: 0, inputs: 7 },
+    { id: 'VFB_c', label: '[C](VFB_c)', outputs: 2, inputs: 3 },
+    { id: 'VFB_d', label: '[D](VFB_d)', outputs: 0, inputs: 1 }
+  ]
+  const down = rankConnectivityPartners({ rows, count: 4 }, 'downstream')
+  assert.deepEqual([down.total, down.connected], [2, 4])
+  assert.match(down.claim, /VFB records 2 downstream partners of this neuron, among 4 neurons connected/)
+  const up = rankConnectivityPartners({ rows, count: 4 }, 'upstream')
+  assert.match(up.claim, /VFB records 3 upstream partners/)
+  assert.match(rankConnectivityPartners({ rows, count: 4 }, null).claim, /^Of 4 connectivity partners/)
+  // A short page cannot be counted, so no directional figure is claimed.
+  const page = rankConnectivityPartners({ rows, count: 410 }, 'downstream')
+  assert.equal(page.total, null)
+  assert.match(page.claim, /410 neurons connected to this neuron in either direction\. That is not its number of downstream partners/)
+})
