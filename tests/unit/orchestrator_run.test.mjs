@@ -1659,3 +1659,33 @@ test('displaceBackReferences drops the planner\'s substituted term and re-aims i
   displaceBackReferences(miss, 'inputs to XYZ-9?', ['XYZ-9'])
   assert.deepEqual(Object.keys(miss.terms).sort(), ['XYZ-9', 'a'])
 })
+
+test('unplannedQuestionIds finds the ids a question carries, and only ids', async () => {
+  const { unplannedQuestionIds } = await import('../../lib/orchestrator.mjs')
+  assert.deepEqual(unplannedQuestionIds('What does VFB_jrchjtk6 connect to downstream?', []), ['VFB_jrchjtk6'])
+  assert.deepEqual(unplannedQuestionIds('What is VFB_00102107?', ['VFB_00102107']), [])
+  assert.deepEqual(unplannedQuestionIds('Compare FBbt_00003748 with VFB_fw035286', []), ['FBbt_00003748', 'VFB_fw035286'])
+  assert.deepEqual(unplannedQuestionIds('How do I install VFB_connect?', []), [])
+})
+
+test('an individual named only by its id gets its own partner query, though the planner listed no term', async () => {
+  const deps = makeDeps({
+    plan: { intent: 'connectivity', terms_to_resolve: [], steps: [], underspecified: false },
+    tools: {
+      vfb_get_term_info: () => ({
+        Id: 'VFB_jrchjtk6',
+        Name: 'EPG(PB08)_L6 (FlyEM-HB:541870397)',
+        IsIndividual: true,
+        IsClass: false,
+        SuperTypes: ['Entity', 'Individual', 'VFB', 'Neuron', 'Adult', 'has_image', 'has_neuron_connectivity'],
+        Queries: [{ query: 'NeuronNeuronConnectivityQuery', label: 'Neurons connected to EPG(PB08)_L6', count: 410 }],
+        Publications: []
+      }),
+      vfb_run_query: () => ({ rows: [{ id: 'VFB_jrchjtit', label: '[Delta7(PB15)_L1L9R8_R](VFB_jrchjtit)', outputs: 14, inputs: 0 }], count: 1 })
+    }
+  })
+  deps.toolDefs = [...TOOL_DEFS, { name: 'vfb_run_query', purpose: 'run a query', parameters: { type: 'object', required: ['id', 'query_type'], properties: { id: { type: 'string' }, query_type: { type: 'string' }, limit: { type: 'number' } } } }]
+  const { ledger } = await runHarness('What does VFB_jrchjtk6 connect to downstream?', deps)
+  assert.equal(Object.values(ledger.terms).some(t => t.id === 'VFB_jrchjtk6'), true)
+  assert.equal(deps.calls.tools.some(c => c.name === 'vfb_run_query' && c.args.id === 'VFB_jrchjtk6' && c.args.query_type === 'NeuronNeuronConnectivityQuery'), true)
+})
