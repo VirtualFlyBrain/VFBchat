@@ -4,6 +4,9 @@ This file summarizes the release notes inferred from git tags (tag message/annot
 
 ---
 
+## v4.2.25
+- Questions that identify a neuron or region only by its VFB id, including "this neuron" when one is selected in the viewer, now look that id up. Previously the answer could say VFB had no connectivity data for a neuron that has it.
+
 ## v4.2.24
 - The chat now answers questions that point at the viewer. When the viewer's chat tab posts a scene and a question refers to the selected item, the term in focus or the one thing loaded ("What is the neuron I have selected?"), that item is used as the subject (#80). Questions about several scene items are not covered yet.
 
