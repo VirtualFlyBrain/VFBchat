@@ -77,6 +77,7 @@ import {
   validateProductionCompliance
 } from '../../../lib/runtimeConfig.js'
 import { ensureServedModels, servedModelsSnapshot, catalogueStatus } from '../../../lib/modelCatalogue.mjs'
+import { abortWhenDown, modelHealth, probeModel } from '../../../lib/modelHealth.mjs'
 import { describeRoleModels } from '../../../lib/roleProfiles.mjs'
 import { serviceIdentityBlock } from '../../../lib/serviceIdentity.mjs'
 
@@ -11269,6 +11270,10 @@ async function streamSynthCompletion({ messages, model, apiBaseUrl, apiKey, send
   // of a non-English turn is written for the gates and linkers, not the reader;
   // what the reader sees streams later, from the translation pass.
   const emitDelta = silent ? () => {} : (text) => sendEvent('delta', { text })
+  if (modelHealth.isDown()) return ''
+  const gone = new AbortController()
+  const stopWatching = abortWhenDown(modelHealth, () => gone.abort())
+  const callSignal = signal ? AbortSignal.any([signal, gone.signal]) : gone.signal
   let res
   try {
     res = await fetch(`${apiBaseUrl}${CHAT_COMPLETIONS_ENDPOINT}`, {
@@ -11280,12 +11285,17 @@ async function streamSynthCompletion({ messages, model, apiBaseUrl, apiKey, send
         stream: true,
         ...(sampling && typeof sampling === 'object' ? sampling : {})
       }),
-      ...(signal ? { signal } : {})
+      signal: callSignal
     })
   } catch {
     // Network failure reaching ELM — degrade rather than crash the request.
+    stopWatching()
+    if (!signal?.aborted) modelHealth.record(false, 0)
     return ''
   }
+  // Replying: from here a slow answer is left to finish.
+  stopWatching()
+  modelHealth.record(res.ok, res.status)
 
   if (!res.ok || !res.body) {
     const text = await res.text().catch(() => '')
@@ -11302,7 +11312,18 @@ async function streamSynthCompletion({ messages, model, apiBaseUrl, apiKey, send
   let full = ''
   let idSent = false
   while (true) {
-    const { done, value } = await reader.read()
+    let part
+    try {
+      part = await reader.read()
+    } catch (error) {
+      if (signal?.aborted) throw error
+      // The gateway went away part way through a sentence. Half an answer can
+      // say the opposite of the whole one, so it is withdrawn.
+      modelHealth.record(false, 0)
+      if (full) sendEvent('draft_discarded', { reason: 'model-stopped' })
+      return ''
+    }
+    const { done, value } = part
     if (done) break
     buffer += decoder.decode(value, { stream: true })
     const lines = buffer.split('\n')
@@ -11396,7 +11417,7 @@ async function localiseFollowOns(followOns, language, { apiBaseUrl, apiKey, apiM
     labels: chips.map(c => c.label || ''),
     language,
     callStructured: ({ messages, schema, schemaName }) => callStructured({
-      baseUrl: apiBaseUrl, apiKey, model: opts.model, messages, schema, schemaName,
+      baseUrl: apiBaseUrl, apiKey, model: opts.model, messages, schema, schemaName, health: modelHealth,
       temperature: opts.temperature, timeoutMs: opts.timeoutMs, budgetMs: opts.budgetMs, extraBody: opts.extraBody
     })
   })
@@ -11516,6 +11537,17 @@ async function runRoleHarnessForRequest({ priorMessages, lastAssistantText = '',
     // to the question, so simple definitional lookups are not slowed by full
     // voting / a deep budget they do not need. An env override caps the budget.
     const complexity = classifyComplexity(userMessage)
+    // Known to be down: ask again, briefly, before giving this reader the plain
+    // answer. Otherwise the first question after an outage would get one too.
+    const testCall = { baseUrl: apiBaseUrl, apiKey, model: roleRequestOptions('synth', { fallback: apiModel }).model }
+    // Not heard from lately: ask alongside the question, not before it. A gateway
+    // that takes calls and never replies is then noticed in under a minute, where
+    // the planner alone would wait for several.
+    if (!modelHealth.isDown() && modelHealth.sinceSuccess() > 60 * 1000) probeModel(testCall)
+    if (modelHealth.isDown()) {
+      await probeModel(testCall)
+      if (modelHealth.isDown()) sendEvent('status', { message: 'The AI model is not available — answering from VFB data', phase: 'llm' })
+    }
     const roundCap = normalizeInteger(process.env.VFB_MAX_TOOL_ROUNDS, 24, 4, 50)
     const live = await runLiveHarness({
       // Plain user text — NOT the link-injected version, so the fast-path /
@@ -11542,6 +11574,7 @@ async function runRoleHarnessForRequest({ priorMessages, lastAssistantText = '',
       // suspends the fallback exactly when a freshly-started container needs it.
       // See ensureServedModels for the bounds on that wait.
       servedModels: await ensureServedModels({ baseUrl: apiBaseUrl, apiKey }),
+      modelHealth,
       toolDefs: buildHarnessToolCatalogue(),
       executeTool: (name, args) => executeFunctionTool(name, args, ctx),
       // `parsed` is the caller's single parse of this result. Parsing it again
@@ -11588,7 +11621,8 @@ async function runRoleHarnessForRequest({ priorMessages, lastAssistantText = '',
     // The language this turn is answered in (lib/language.mjs). English turns
     // are untouched by everything below; a non-English turn had its synthesis
     // buffered silently and is rendered — streamed — from here.
-    const language = live.language || 'en'
+    // Without the model there is no translator either.
+    const language = live.modelUnavailable ? 'en' : live.language || 'en'
     const languageDeps = { apiBaseUrl, apiKey, apiModel, signal }
 
     if (live.languageSwitch) {
@@ -11850,6 +11884,15 @@ async function runRoleHarnessForRequest({ priorMessages, lastAssistantText = '',
       built.responseText = rendered.text
     }
     const followOns = await localiseFollowOns(live.followOns || [], language, languageDeps)
+    if (live.modelUnavailable) {
+      followOns.unshift({
+        kind: 'ask',
+        label: 'Ask again',
+        query: userMessage,
+        title: 'Ask the same question again, in case the AI model is back',
+        ...(focus?.id && focus?.query_type ? { id: focus.id, query_type: focus.query_type } : {})
+      })
+    }
     return {
       ...built, images, tables, responseId,
       // One list, whatever path the address arrived by, so the governance
@@ -11860,6 +11903,7 @@ async function runRoleHarnessForRequest({ priorMessages, lastAssistantText = '',
       // VFBquery Python. Carried on every turn so a client can offer it as a
       // button; the prose only carries it when the user asked for it.
       reproduction: live.reproduction || null,
+      modelUnavailable: Boolean(live.modelUnavailable),
       context: live.context
     }
   } finally {
@@ -12157,6 +12201,9 @@ export async function POST(request) {
         sources: result.sources || [],
         terms: result.terms || [],
         reproduction: result.reproduction || null,
+        // True when the model did not reply and the answer is VFB's data alone,
+        // so that a client can offer to ask again.
+        modelUnavailable: Boolean(result.modelUnavailable),
         // What this turn resolved, folded into what earlier turns resolved. The
         // client stores it and posts it back next time; that round trip is the
         // whole session store.

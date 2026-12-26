@@ -611,6 +611,7 @@ async function runTask(baseUrl, task, repetition, timeoutMs, runId) {
   const problems = []
   let context = null
   let lastResult = null
+  let turnWithoutModel = false
   let lastParsed = null
   let hardError = null
 
@@ -687,6 +688,7 @@ async function runTask(baseUrl, task, repetition, timeoutMs, runId) {
     messages.push({ role: 'assistant', content: answer, followOns })
     context = parsed.result?.context || context
     lastResult = parsed.result
+    turnWithoutModel = turnWithoutModel || Boolean(parsed.result?.modelUnavailable)
   }
 
   const durationMs = Date.now() - startedAt
@@ -732,7 +734,13 @@ async function runTask(baseUrl, task, repetition, timeoutMs, runId) {
     ...(problems.length > 0 ? { expectation_problems: problems } : {})
   }
 
-  if (result.requires_graph && result.graphs_count < minGraphs) {
+  // An answer written without the model says nothing about the build under test.
+  if (lastResult?.modelUnavailable || turnWithoutModel) {
+    result.ok = false
+    result.model_unavailable = true
+    result.error = 'The language model did not reply, so this task was not tested.'
+  }
+  if (!result.error && result.requires_graph && result.graphs_count < minGraphs) {
     result.ok = false
     result.error = `Expected at least ${minGraphs} graph(s), received ${result.graphs_count}.`
   }
@@ -814,6 +822,8 @@ function summariseResults(results) {
     total: results.length,
     ok,
     errors,
+    // How many of the errors are the model being away rather than a wrong answer.
+    model_unavailable: results.filter(result => result.model_unavailable).length,
     by_tier: byTier,
     quality,
     ...(conversations.length > 0 ? {
@@ -1023,6 +1033,9 @@ async function main() {
   console.log(`Wrote ${outputFile}`)
   console.log(`Updated ${latestFile}`)
 
+  if (payload.summary.model_unavailable > 0) {
+    console.error(`The language model did not reply for ${payload.summary.model_unavailable} of ${payload.summary.total} tasks: this run does not test the build.`)
+  }
   if (payload.summary.errors > 0) {
     process.exitCode = 1
   }
