@@ -4,6 +4,13 @@ This file summarizes the release notes inferred from git tags (tag message/annot
 
 ---
 
+## v4.2.26
+- When the AI model that writes answers is unavailable, the chat now shows VFB's own data for your question and says that it is doing so. An "Ask again" button lets you repeat the question later.
+
+  "What datasets are available?" now lists the datasets in VFB.
+
+  When you ask for a neuron's upstream or downstream partners, the answer now gives the number of partners in that direction. Previously it gave the number of all connected neurons.
+
 ## v4.2.25
 - Questions that identify a neuron or region only by its VFB id, including "this neuron" when one is selected in the viewer, now look that id up. Previously the answer could say VFB had no connectivity data for a neuron that has it.
 
