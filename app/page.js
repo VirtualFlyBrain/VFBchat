@@ -1192,6 +1192,13 @@ export default function Home() {
     }
   }, [isThinking])
 
+  // Whether the language model is replying. Told before the first question, so
+  // that nobody writes a long one expecting a written answer.
+  const [modelDown, setModelDown] = useState(false)
+  useEffect(() => {
+    fetch('/api/health').then(r => r.json()).then(h => setModelDown(h?.ok === false)).catch(() => {})
+  }, [])
+
   const fetchRateInfo = useCallback(async () => {
     try {
       const response = await fetch('/api/rate-info')
@@ -1455,6 +1462,7 @@ Feel free to ask about neural circuits, gene expression, connectome data, or any
                 // a clarification path that did not reach the harness) must not
                 // wipe what the conversation already knows.
                 if (data.context) contextRef.current = data.context
+                if (typeof data.modelUnavailable === 'boolean') setModelDown(data.modelUnavailable)
                 if (data.newScene) setScene(data.newScene)
                 setIsThinking(false)
                 fetchRateInfo()
@@ -1943,6 +1951,11 @@ Feel free to ask about neural circuits, gene expression, connectome data, or any
         <div ref={chatEndRef} />
       </main>
 
+      {modelDown && (
+        <p role="status" style={{ margin: '8px 0 0', padding: '6px 10px', fontSize: '0.8em', borderRadius: '4px', background: '#33270d', color: '#ffe2a3', border: '1px solid #6b5424' }}>
+          The AI model that writes answers is not available at the moment. You can still ask: you will get VFB&apos;s own data for your question, without an explanation.
+        </p>
+      )}
       {/* A labelled section is a region landmark, so the question box is
           reachable by landmark navigation instead of sitting outside every
           landmark on the page — which is what axe's `region` findings were.
