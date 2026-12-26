@@ -3,7 +3,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createModelHealth, createProbe, isOutageStatus } from '../../lib/modelHealth.mjs'
+import { createModelHealth, createProbe, isOutageStatus, retryAfterMs, waitForTurn } from '../../lib/modelHealth.mjs'
 import { composePlainAnswer, isWhatWasAsked, subjectsWithoutModel, PLAIN_ANSWER_NOTICE, PLAIN_TERMS_NOTICE } from '../../lib/plainAnswer.mjs'
 import { callStructured } from '../../lib/elmClient.mjs'
 import { runHarness } from '../../lib/orchestrator.mjs'
@@ -153,4 +153,35 @@ test('the health address reports the outage without saying where the gateway is'
     assert.match(body.problems[0], /HTTP 502/)
     assert.doesNotMatch(JSON.stringify(body), /gateway\.example/)
   } finally { globalThis.fetch = realFetch; process.env = saved }
+})
+
+test('told to slow down, every caller waits, and it is not an outage', async () => {
+  let t = 0
+  const h = createModelHealth({ now: () => t })
+  h.record(false, 429); h.slowDown(); h.slowDown(); h.slowDown()
+  assert.equal(h.isDown(), false)
+  assert.equal(h.pauseLeft(), 4000, 'refused together is one pause')
+  t = 4000; h.slowDown()
+  assert.equal(h.pauseLeft(), 8000, 'the next is longer')
+  t = 12000; h.success(); h.slowDown()
+  assert.equal(h.pauseLeft(), 4000, 'a success starts over')
+  h.slowDown(); t = 16000; h.slowDown(30000)
+  assert.equal(h.pauseLeft(), 30000, 'the gateway\'s own figure is used')
+  const waited = []
+  const o = { random: () => 0, wait: async ms => { waited.push(ms) } }
+  assert.equal(await waitForTurn(h, o), true)
+  assert.equal(await waitForTurn(h, { ...o, withinMs: 1000 }), false)
+  assert.deepEqual(waited, [30000])
+  assert.equal(retryAfterMs('7'), 7000)
+  assert.equal(retryAfterMs(null), 0)
+})
+
+test('a refused call is made again, and does not use up its attempts', async () => {
+  let t = 0; let n = 0
+  const health = createModelHealth({ now: () => t }); health.pauseLeft = () => 0
+  const r = await callStructured({ baseUrl: 'http://x', model: 'm', messages: [], schema: { type: 'object' }, health,
+    fetchImpl: async () => { n++; t += 60000; return n <= 4 ? new Response('{}', { status: 429 }) : new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] })) } })
+  assert.equal(r.ok, true)
+  assert.equal(r.attempts, 1)
+  assert.equal(n, 5)
 })
