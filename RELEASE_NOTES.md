@@ -4,6 +4,13 @@ This file summarizes the release notes inferred from git tags (tag message/annot
 
 ---
 
+## v4.2.28
+- Answers arrive in about half the time: the typical question in our 83-question test takes 69 s instead of 143 s, and the slowest 215 s instead of 506 s.
+
+  - Planning uses the first two plans that agree instead of waiting for every one.
+  - The check for whether more data is needed takes about 4 s instead of over a minute.
+  - Fixed answers that could end in a cut-off sentence such as "but those in this session".
+
 ## v4.2.27
 - Questions in other languages are now converted to English before they are worked on, so they get the same answer as the English question. VFB names stay in English in the reply.
 
