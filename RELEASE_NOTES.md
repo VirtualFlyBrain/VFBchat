@@ -4,6 +4,15 @@ This file summarizes the release notes inferred from git tags (tag message/annot
 
 ---
 
+## v4.2.27
+- Questions in other languages are now converted to English before they are worked on, so they get the same answer as the English question. VFB names stay in English in the reply.
+
+  Questions about split-GAL4 lines for a neuron type now include lines recorded for its subtypes.
+
+  "What is the medulla part of?" now gives the larger region. Previously it listed the parts of the medulla.
+
+  When the AI model is busy, the chat now waits for its turn. Previously it said the model was unavailable.
+
 ## v4.2.26
 - When the AI model that writes answers is unavailable, the chat now shows VFB's own data for your question and says that it is doing so. An "Ask again" button lets you repeat the question later.
 
