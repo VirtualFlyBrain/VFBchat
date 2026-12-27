@@ -390,3 +390,32 @@ is the dev server dying a few tasks in under `concurrency: 4`, not a regression 
 the answers. Combined with the already-reported gating defect — results are
 committed even when the battery step fails — the committed battery results for
 v3.9.4 are meaningless and should not be read as a quality signal.
+
+## Addendum, December 2026: deciding on the first two votes that agree
+
+With one question at a time, planning was 72% of the wait: three thinking calls
+at once, waiting for the slowest, then three more when they split. A call usually
+takes 10 to 30 s, but about one in twenty takes 70 s or more.
+
+The planner still thinks on every question and still votes. It now stops at the
+first two plans that agree and cancels the rest (`votePlanUntilAgreed`), and
+draws another vote as soon as the ones in hand disagree. Replayed over 96 real
+plans for 16 battery questions:
+
+| rule | mean | 90th percentile | usual plan |
+| --- | --- | --- | --- |
+| 2 or 3 votes, then 3 more | 41 to 49 s | 93 to 102 s | 84 to 85% |
+| 3 votes, first 2 to agree | 24 s | 36 s | 83% |
+| 1 vote | 25 s | 35 s | 78% |
+
+Thinking off was tried again on the same questions: 3 to 7 s a plan, but it chose
+different steps for most of them, so it stays on.
+
+The sufficiency check no longer thinks. It ran on about half the battery and took
+73 s at the median. Replayed over 40 real checks:
+
+| check | median | agrees with a thinking run | lookups missed | lookups added |
+| --- | --- | --- | --- | --- |
+| thinking | 73 to 85 s | 76% | | |
+| no thinking | 1 s | 55% | 4 | 8 |
+| no thinking, reason stated first | 4 s | 70% | 1 | 4 |

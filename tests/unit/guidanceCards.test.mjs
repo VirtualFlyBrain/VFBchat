@@ -87,16 +87,16 @@ test('scrnaseq card fires for gene/receptor-expression questions', () => {
 })
 
 test('classifyComplexity scales effort: simple < standard < complex', () => {
-  // simple definitional lookup -> shallow budget, but still TWO planner votes:
-  // v4.0.0 escalates on disagreement, and k=1 has nothing to disagree with.
+  // simple definitional lookup -> shallow tool budget, same three planner
+  // votes: two that agree decide, so the third is a spare and costs no time.
   const simple = classifyComplexity('What is the mushroom body?')
   assert.equal(simple.tier, 'simple')
-  assert.equal(simple.plannerVotes, 2)
+  assert.equal(simple.plannerVotes, 3)
   assert.equal(simple.maxToolRounds, 10)
   // standard single-tool intent
   const standard = classifyComplexity('What GAL4 driver lines label the mushroom body?')
   assert.equal(standard.tier, 'standard')
-  assert.equal(standard.plannerVotes, 2)
+  assert.equal(standard.plannerVotes, 3)
   // complex: connectivity / scRNAseq / comparison / pathway / count
   for (const q of [
     'What does the giant fiber neuron connect to downstream?',

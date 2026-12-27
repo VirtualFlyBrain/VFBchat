@@ -12,9 +12,8 @@
 // Two bounds fix it and both are tested here, because both are load-bearing:
 //   1. per CALL  — callStructured stops retrying when the budget is gone, and
 //      never hands an attempt more clock than the budget has left;
-//   2. per PHASE — votePlanWithEscalation refuses to START an escalation round
-//      it cannot finish, and passes what is LEFT into the round rather than a
-//      fresh budget. Bounding when escalation begins is not a bound.
+//   2. per PHASE — votePlanUntilAgreed draws no vote it cannot finish, and tells
+//      each vote what is LEFT rather than giving it a fresh budget.
 //
 // Time is injected (`now`) rather than slept, so the suite asserts on 5-minute
 // budgets in microseconds.
@@ -22,9 +21,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { callStructured, MIN_RETRY_MS } from '../../lib/elmClient.mjs'
-import { votePlanWithEscalation } from '../../lib/planner.mjs'
+import { votePlanUntilAgreed } from '../../lib/planner.mjs'
 import { majorityVote } from '../../lib/structuredOutput.mjs'
-import { PROFILES, ROLES, PLANNER_ESCALATION, roleRequestOptions } from '../../lib/roleProfiles.mjs'
+import { PROFILES, ROLES, PLANNER_VOTING, roleRequestOptions } from '../../lib/roleProfiles.mjs'
 
 const SCHEMA = { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
 const BASE = {
@@ -155,76 +154,76 @@ const plan = (intent, tools) => ({ intent, steps: tools.map(tool => ({ tool, arg
 const A = plan('a', ['t1'])
 const B = plan('b', ['t2'])
 
-test('the escalation round receives what is LEFT, not a fresh budget', async () => {
-  // The half that is easy to miss: bounding when the second round STARTS bounds
-  // nothing, because the round itself is where the 12 minutes live.
+test('a vote drawn late is told what is LEFT, not given a fresh budget', async () => {
   const clock = makeClock()
   const seen = []
-  const r = await votePlanWithEscalation({
-    votes: 3,
-    policy: { minAgreement: 0.9, extraVotes: 3, maxRounds: 1, phaseBudgetMs: 420000, minRoundMs: 20000 },
+  const plans = [A, B, A]
+  const r = await votePlanUntilAgreed({
+    votes: 2,
+    policy: { quorum: 2, extraVotes: 1, phaseBudgetMs: 420000, minRoundMs: 20000 },
     vote: majorityVote,
     now: clock.now,
-    sample: async (k, budgetMs) => {
+    sample: async ({ budgetMs }) => {
+      const plan = plans[seen.length]
       seen.push(budgetMs)
-      // The measured shape: round one contests at 78s, round two settles it.
-      clock.advance(seen.length === 1 ? 78000 : 180000)
-      return seen.length === 1 ? [A, A, B] : Array.from({ length: k }, () => A)
+      if (seen.length === 2) clock.advance(78000)
+      return plan
     }
   })
-
-  assert.deepEqual(seen, [420000, 342000])
+  assert.deepEqual(seen, [420000, 420000, 342000])
   assert.equal(r.escalated, true)
-  assert.ok(!r.budgetExhausted, 'a healthy contested plan must be completely untouched by the budget')
+  assert.equal(r.budgetExhausted, false)
   assert.equal(r.value.intent, 'a')
 })
 
-test('a round that cannot finish is not started, and round one still ships', async () => {
+test('a vote that cannot finish is not drawn, and the plans in hand still ship', async () => {
   const clock = makeClock()
+  let drawn = 0
   let contested = 0
-  const r = await votePlanWithEscalation({
-    votes: 3,
-    policy: { minAgreement: 0.9, extraVotes: 3, maxRounds: 1, phaseBudgetMs: 100000, minRoundMs: 20000 },
+  const r = await votePlanUntilAgreed({
+    votes: 2,
+    policy: { quorum: 2, extraVotes: 3, phaseBudgetMs: 100000, minRoundMs: 20000 },
     vote: majorityVote,
     now: clock.now,
     onContested: () => { contested++ },
-    sample: async () => { clock.advance(90000); return [A, A, B] }
+    sample: async () => { clock.advance(45000); return [A, B][drawn++] }
   })
-
   assert.equal(r.ok, true, 'out of clock is not out of plan')
   assert.equal(r.budgetExhausted, true)
-  assert.equal(r.escalated, false)
-  assert.equal(r.votes, 3)
-  // The plurality of round one — which is precisely the plan v3.x shipped, it
-  // having discarded the agreement score without ever reading it.
-  assert.equal(r.value.intent, 'a')
-  assert.equal(r.rounds.length, 2)
-  assert.equal(r.rounds[1].skipped, 'budget')
-  assert.equal(contested, 0, 'do not announce a second round that will not happen')
+  assert.equal(drawn, 2)
+  assert.equal(contested, 0, 'do not announce votes that will not be cast')
 })
 
 test('no phaseBudgetMs means no bound, and the sampler is told so', async () => {
   const seen = []
-  const r = await votePlanWithEscalation({
-    votes: 3,
-    policy: { minAgreement: 0.9, extraVotes: 3, maxRounds: 1 },
-    vote: majorityVote,
-    sample: async (k, budgetMs) => {
-      seen.push(budgetMs)
-      return seen.length === 1 ? [A, A, B] : Array.from({ length: k }, () => A)
-    }
+  await votePlanUntilAgreed({
+    votes: 2, policy: {}, vote: majorityVote,
+    sample: async ({ budgetMs }) => { seen.push(budgetMs); return A }
   })
   assert.deepEqual(seen, [Infinity, Infinity])
-  assert.equal(r.escalated, true)
 })
 
-test('the shipped policy leaves a healthy escalation entirely alone', async () => {
-  // Sized from the live measurement, not from taste: round one contested at 78s,
-  // the escalation round at ~180s. If the budget bit at those numbers it would
-  // be degrading good turns to fix bad ones.
-  assert.ok(PLANNER_ESCALATION.phaseBudgetMs >= 78000 + 180000 + 60000)
-  assert.ok(PLANNER_ESCALATION.minRoundMs >= MIN_RETRY_MS)
-  assert.ok(Object.isFrozen(PLANNER_ESCALATION))
+test('a cancelled call stops, and says nothing about the health of the model', async () => {
+  const ctrl = new AbortController()
+  const recorded = []
+  const health = { record: (...a) => recorded.push(a), isDown: () => false }
+  let calls = 0
+  const pending = callStructured({
+    ...BASE,
+    health,
+    signal: ctrl.signal,
+    fetchImpl: (_url, opts) => new Promise((_resolve, reject) => {
+      calls++
+      opts.signal.addEventListener('abort', () => reject(new Error('aborted')))
+    })
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  ctrl.abort()
+  const r = await pending
+  assert.equal(r.ok, false)
+  assert.equal(r.error, 'cancelled')
+  assert.equal(calls, 1, 'a cancelled call is not retried')
+  assert.deepEqual(recorded, [])
 })
 
 test('every role profile budgets more than one attempt but less than three', async () => {

@@ -17,6 +17,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { SUFFICIENCY_SCHEMA } from '../../lib/sufficiency.mjs'
 import { buildTermInfoDigest } from '../../lib/termInfoDigest.mjs'
 import { maybeInjectCountQueryStep, pickQueriesByIntent, runHarness } from '../../lib/orchestrator.mjs'
 import {
@@ -362,4 +363,11 @@ test('the harness runs the check before synthesising, and runs what it names', a
   assert.ok(step, 'the injected step is on the plan')
   assert.equal(step.status, 'satisfied')
   assert.ok(ledger.evidence.some(e => e.stepId === step.id), 'its rows reached the evidence')
+})
+
+test('the check states its reason before its decision', () => {
+  // The model writes its reply in schema order. With the decision first, and no
+  // thinking, it agreed with the thinking runs 55% of the time instead of 70%.
+  assert.deepEqual(Object.keys(SUFFICIENCY_SCHEMA.properties), ['reason', 'answerable', 'picks'])
+  assert.deepEqual(SUFFICIENCY_SCHEMA.required, ['reason', 'answerable', 'picks'])
 })

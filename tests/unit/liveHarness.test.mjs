@@ -82,3 +82,26 @@ test('runLiveHarness (fast-path term lookup) returns an answer and harvests a th
   assert.ok(collected.thumbnails.some(t => t.url === THUMB), 'thumbnail harvested from term-info output')
   assert.ok(collected.toolUsage.vfb_search_terms >= 1)
 })
+
+test('the same extraction is asked once; a failed one may be asked again', async () => {
+  const real = globalThis.fetch
+  let calls = 0
+  let content = '{"relevant":true,"answered":true,"claim":"c","verbatim":"v"}'
+  globalThis.fetch = async () => { calls++; return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content } }] }) } }
+  try {
+    const { deps } = buildLiveDeps(primitives())
+    const ask = (text) => deps.callStructured({ messages: [{ role: 'user', content: text }], schema: { type: 'object' }, schemaName: 'extract' })
+    const [a, b] = await Promise.all([ask('same'), ask('same')])
+    assert.equal(a.ok && b.ok, true)
+    assert.equal(calls, 1)
+    await ask('different')
+    assert.equal(calls, 2)
+
+    content = 'not json'
+    assert.equal((await ask('fails')).ok, false)
+    content = '{"relevant":false}'
+    assert.equal((await ask('fails')).ok, true)
+  } finally {
+    globalThis.fetch = real
+  }
+})

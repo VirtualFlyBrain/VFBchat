@@ -16,7 +16,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { normaliseLanguageCode, languageName, isEnglish, isRightToLeft, sanitizeLang, decideTurnLanguage } from '../../lib/language.mjs'
-import { normalizePlan, acceptBareLanguageRequest, votePlanWithEscalation } from '../../lib/planner.mjs'
+import { majorityVote } from '../../lib/structuredOutput.mjs'
+import { normalizePlan, acceptBareLanguageRequest, votePlanUntilAgreed } from '../../lib/planner.mjs'
 import { sanitizeContext, mergeContext, buildTurnContext, CONTEXT_VERSION } from '../../lib/conversationContext.mjs'
 import {
   linkTargets, proseNumbers, vfbIds, asciiDigits, checkTranslation, translationMessages,
@@ -143,20 +144,19 @@ test('a bare language request is accepted from round one, unless any vote found 
   assert.equal(acceptBareLanguageRequest([docs, docs]), null)
   assert.equal(acceptBareLanguageRequest([]), null)
 
-  // Through the vote: no escalation round is bought for it.
+  // Through the vote: no extra votes are drawn for it.
   let sampled = 0
-  const r = await votePlanWithEscalation({
+  const r = await votePlanUntilAgreed({
     votes: 3,
-    policy: { minAgreement: 0.67, extraVotes: 3, maxRounds: 1 },
-    sample: async () => { sampled++; return [docs, bare, { ...docs, intent: 'other' }] },
-    vote: (pool) => ({ value: pool[0], agreement: 1 / 3 }),
+    policy: { quorum: 2, extraVotes: 3 },
+    sample: async () => [docs, bare, { ...docs, intent: 'other' }][sampled++],
+    vote: majorityVote,
     accept: acceptBareLanguageRequest
   })
   assert.equal(r.ok, true)
   assert.equal(r.value, bare)
   assert.equal(r.escalated, false)
-  assert.equal(sampled, 1, 'one round only')
-  assert.equal(r.rounds[0].accepted, true)
+  assert.equal(sampled, 3, 'the first draw only')
 })
 
 // --- the context -------------------------------------------------------------
