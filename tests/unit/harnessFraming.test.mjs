@@ -215,3 +215,16 @@ test('the W4.C answer, end to end', () => {
   assert.ok(out.includes('73 synapses'), out)
   assert.equal(hasHarnessFraming(out), false, out)
 })
+
+test('a plural query note is cut whole, with the words that belong to it', () => {
+  // v3-dev, December 2026: shipped as "…for this neuron, but those in this
+  // session." The noun and the verb were cut; "those" and "in this session" were not.
+  const held = 'VFB holds data on neurons with similar morphology for this neuron'
+  for (const note of [
+    'but those queries have not been run in this session',
+    'but those specific queries were not run in this session',
+    'but these lookups have not yet been run',
+    'although these have not been run in this session',
+    'which have not been run in this conversation'
+  ]) assert.equal(stripHarnessFraming(`${held}, ${note}.`), `${held}.`, note)
+})

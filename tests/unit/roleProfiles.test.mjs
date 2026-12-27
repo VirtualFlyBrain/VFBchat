@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import {
   PROFILES,
   ROLES,
-  PLANNER_ESCALATION,
+  PLANNER_VOTING,
   QWEN_MODEL,
   LLAMA_MODEL,
   supportsReasoning,
@@ -37,26 +37,27 @@ test('every role has a complete profile and the table is frozen', () => {
   assert.ok(Object.isFrozen(PROFILES))
 })
 
-test('thinking is on for the two judgement roles and off for the rest', () => {
+test('thinking is on for the planner and off for the rest', () => {
   // The probe result this encodes: planner-with-thinking is the ONLY config that
   // reads W9.1 as a count question. Extract/synth with thinking cost 24-73s for
-  // byte-identical content. If someone flips these, this test is the argument.
+  // byte-identical content. The sufficiency check thought for 73s at the median
+  // and decides nearly as well in 4s by stating its reason first. If someone flips these, this test is the argument.
   assert.equal(PROFILES.planner.think, true)
-  assert.equal(PROFILES.sufficiency.think, true)
+  assert.equal(PROFILES.sufficiency.think, false)
   assert.equal(PROFILES.extract.think, false)
   assert.equal(PROFILES.args.think, false)
   assert.equal(PROFILES.synth.think, false)
 })
 
-test('no prose-generating role runs greedy; both extraction roles do', () => {
+test('no thinking or prose-generating role runs greedy; the rest do', () => {
   // Qwen's model card: greedy decoding "can lead to performance degradation and
   // endless repetitions". Transcription roles are exempt — determinism is worth
   // more there and the schema validator backstops degenerate output.
   assert.ok(PROFILES.planner.temperature > 0)
-  assert.ok(PROFILES.sufficiency.temperature > 0)
   assert.ok(PROFILES.synth.temperature > 0)
   assert.equal(PROFILES.extract.temperature, 0)
   assert.equal(PROFILES.args.temperature, 0)
+  assert.equal(PROFILES.sufficiency.temperature, 0)
 })
 
 test('reasoning roles carry enough token budget for the reasoning channel', () => {
@@ -64,6 +65,7 @@ test('reasoning roles carry enough token budget for the reasoning channel', () =
   // first json_schema probe against Qwen came back `content: null` purely
   // because max_tokens was 2500. 16k is ~4x the largest observed trace.
   assert.ok(PROFILES.planner.maxTokens >= 16384)
+  // Not thinking today, but VFB_THINKING_SUFFICIENCY can turn it back on.
   assert.ok(PROFILES.sufficiency.maxTokens >= 16384)
 })
 
@@ -198,7 +200,7 @@ test('env overrides reach thinking, temperature, timeout and token budget', () =
   assert.equal(o.extraBody.max_tokens, 1024)
 
   // Overrides are scoped to their own role, not global.
-  const untouched = roleRequestOptions('sufficiency', { env: { VFB_THINKING_PLANNER: 'off' } })
+  const untouched = roleRequestOptions('planner', { env: { VFB_THINKING_SUFFICIENCY: 'off' } })
   assert.equal(untouched.think, true)
 })
 
@@ -241,11 +243,9 @@ test('envFlag and envNumber ignore junk instead of guessing', () => {
   for (const junk of ['abc', '', '  ', undefined, null]) assert.equal(envNumber(junk), undefined)
 })
 
-test('planner escalation policy is bounded and self-consistent', () => {
-  assert.ok(PLANNER_ESCALATION.minAgreement > 0 && PLANNER_ESCALATION.minAgreement <= 1)
-  assert.ok(PLANNER_ESCALATION.extraVotes >= 1)
-  // One round only. If six samples cannot agree, a seventh is not the fix — the
-  // sufficiency loop downstream is a better place to recover.
-  assert.equal(PLANNER_ESCALATION.maxRounds, 1)
-  assert.ok(Object.isFrozen(PLANNER_ESCALATION))
+test('the planner voting policy needs a real vote and is bounded', () => {
+  assert.ok(PLANNER_VOTING.quorum >= 2, 'one plan is not a vote')
+  assert.ok(PLANNER_VOTING.extraVotes >= 1)
+  assert.ok(PLANNER_VOTING.settleMs < PLANNER_VOTING.phaseBudgetMs)
+  assert.ok(Object.isFrozen(PLANNER_VOTING))
 })
