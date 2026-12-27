@@ -27,6 +27,7 @@ import {
   matchDatasetIndex,
   connectomeName,
   pickConnectomeDataset,
+  versionLast,
   __resetDatasetIndexCache,
   runHarness
 } from '../../lib/orchestrator.mjs'
@@ -581,4 +582,32 @@ test('a DatasetImages query the plan runs itself reports images, not rows', asyn
   const read = JSON.stringify(r.ledger)
   assert.ok(read.includes('139255'))
   assert.ok(!read.includes('208382'), 'the row count reaches nothing the answer reads')
+})
+
+test('a dataset version is moved to where it cannot be read as a count', () => {
+  assert.equal(
+    versionLast('Brain and Nerve Cord (BANC) version 888 connectome neurons from Bates et al. (2026).'),
+    'Brain and Nerve Cord (BANC) connectome neurons from Bates et al. (2026) (version 888).'
+  )
+  assert.equal(versionLast('Male Adult Nerve Cord (MANC) version 1.2.3 connectome neurons'), 'Male Adult Nerve Cord (MANC) connectome neurons (version 1.2.3)')
+  for (const same of ['FlyWire connectome neurons', 'JRC_FlyEM_Hemibrain neurons Version 1.2.1', '']) assert.equal(versionLast(same), same)
+})
+
+test('the model is never shown "version 888 connectome neurons"', async () => {
+  __resetDatasetIndexCache()
+  const long = 'Brain and Nerve Cord (BANC) version 888 connectome neurons from Bates et al. (2026).'
+  const deps = makeDeps({ terms: ['BANC'] })
+  deps.runTool = async (name, args) => {
+    if (name === 'vfb_search_terms') return { response: { docs: [] } }
+    if (args.query_type === 'AllDatasets') return { rows: [{ id: 'Bates2026', name: `[${long}](https://virtualflybrain.org/reports/Bates2026)`, image_count: 145948 }] }
+    return {
+      Id: 'Bates2026', Name: long, Meta: { Name: `[${long}](Bates2026)` }, SuperTypes: ['DataSet'], Publications: [],
+      Queries: [{ query: 'DatasetImages', label: `Images in dataset ${long}`, count: 67456 }]
+    }
+  }
+  const r = await runHarness('How many neurons are in the BANC dataset?', deps)
+  const read = JSON.stringify(r.ledger.terms)
+  assert.equal(r.ledger.terms.BANC.id, 'Bates2026')
+  assert.ok(read.includes('145948'))
+  assert.doesNotMatch(read, /888 connectome neurons/)
 })
