@@ -4,6 +4,13 @@ This file summarizes the release notes inferred from git tags (tag message/annot
 
 ---
 
+## v4.2.29
+- The chat now recognises connectomes by name.
+
+  - Questions about FlyWire, hemibrain, BANC, FANC, MANC and male CNS find the right dataset. Before, the chat could say it didn't recognise the name, or pick a single brain region instead.
+  - Asked for the driver lines in a connectome, it explains that connectomes hold neurons, not driver lines, and how to get from one to the other.
+  - Neuron counts for a dataset no longer count a neuron several times when it has several types.
+
 ## v4.2.28
 - Answers arrive in about half the time: the typical question in our 83-question test takes 69 s instead of 143 s, and the slowest 215 s instead of 506 s.
 
