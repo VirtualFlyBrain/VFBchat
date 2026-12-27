@@ -25,6 +25,8 @@ import {
   datasetDescribingWords,
   datasetNameTokens,
   matchDatasetIndex,
+  connectomeName,
+  pickConnectomeDataset,
   __resetDatasetIndexCache,
   runHarness
 } from '../../lib/orchestrator.mjs'
@@ -47,6 +49,9 @@ const DATASETS = [
   { id: 'Takemura2023', name: 'Male Adult Nerve Cord (MANC) connectome neurons' },
   { id: 'Bates2025', name: 'Brain and Nerve Cord (BANC) version 626 connectome neurons from Bates et al. (2025).' },
   { id: 'Dorkenwald2023', name: 'FlyWire connectome neurons' },
+  { id: 'Dorkenwald2023roi', name: 'FlyWire FAFB neuropil ROIs' },
+  { id: 'Chiang2010', name: 'FlyCircuit 1.0 - single neurons (Chiang2010)' },
+  { id: 'Shih2020', name: 'FlyCircuit 1.2 neurons' },
   { id: 'Xu2020NeuronsV1point2point1', name: 'JRC_FlyEM_Hemibrain neurons Version 1.2.1' },
   { id: 'Xu2020roi', name: 'JRC_FlyEM_Hemibrain painted domains' },
   { id: 'Kuan2020', name: 'Millimeter-scale imaging of a Drosophila leg at single-neuron resolution' },
@@ -174,13 +179,18 @@ test('an author surname resolves the same way', () => {
 })
 
 test('a name that matches several datasets returns all of them, not a pick', () => {
-  // Both Hemibrain rows are legitimately "the Hemibrain dataset" and there is
-  // nothing in the word to choose between them, so the caller offers the
-  // ambiguity rather than resolving one of them.
-  assert.deepEqual(
-    idsOf(matchDatasetIndex(DATASETS, 'Hemibrain')).sort(),
-    ['Xu2020NeuronsV1point2point1', 'Xu2020roi']
-  )
+  // Both FlyCircuit releases are legitimately "FlyCircuit" and there is nothing
+  // in the word to choose between them, so the caller offers the ambiguity
+  // rather than resolving one of them.
+  assert.deepEqual(idsOf(matchDatasetIndex(DATASETS, 'FlyCircuit')).sort(), ['Chiang2010', 'Shih2020'])
+})
+
+test('a connectome name means its neurons, not the region outlines filed beside them', () => {
+  assert.deepEqual(idsOf(matchDatasetIndex(DATASETS, 'FlyWire')), ['Dorkenwald2023'])
+  assert.deepEqual(idsOf(matchDatasetIndex(DATASETS, 'Hemibrain')), ['Xu2020NeuronsV1point2point1'])
+  // Asked for by name, the outlines are still found.
+  assert.deepEqual(idsOf(matchDatasetIndex(DATASETS, 'FlyWire neuropil ROIs')), ['Dorkenwald2023roi'])
+  assert.deepEqual(idsOf(matchDatasetIndex(DATASETS, 'Hemibrain painted domains')), ['Xu2020roi'])
 })
 
 test('a word that names a category rather than a dataset returns them all, for the caller to decline', () => {
@@ -380,20 +390,20 @@ test('and neither does a definite article in front of it', async () => {
 
 test('an ambiguous name is offered as candidates rather than resolved', async () => {
   __resetDatasetIndexCache()
-  const deps = makeDeps({ terms: ['Hemibrain'] })
+  const deps = makeDeps({ terms: ['FlyCircuit'] })
   // Phrased so the deterministic fast path does not fire: "What is X?" is
   // captured by detectFastPath, which derives its own subject from the wording
-  // and would resolve "in the Hemibrain" rather than the planner's term.
-  const r = await runHarness('Tell me about the Hemibrain.', deps)
+  // and would resolve "in the FlyCircuit" rather than the planner's term.
+  const r = await runHarness('Tell me about the FlyCircuit.', deps)
 
-  const term = r.ledger.terms.Hemibrain
+  const term = r.ledger.terms.FlyCircuit
   assert.equal(term.id, null)
   assert.equal(term.attempted, true)
   assert.deepEqual(term.candidates.sort(), [
-    'JRC_FlyEM_Hemibrain neurons Version 1.2.1',
-    'JRC_FlyEM_Hemibrain painted domains'
+    'FlyCircuit 1.0 - single neurons (Chiang2010)',
+    'FlyCircuit 1.2 neurons'
   ])
-  assert.ok(r.trace.some(e => e.resolve_dataset === 'Hemibrain' && e.id === null && e.matches === 2))
+  assert.ok(r.trace.some(e => e.resolve_dataset === 'FlyCircuit' && e.id === null && e.matches === 2))
 })
 
 test('a name matching more datasets than the cap resolves nothing and offers nothing from the list', async () => {
@@ -486,4 +496,88 @@ test('a term with no link renders no line for one', () => {
   const digest = buildTermInfoDigest({ Id: 'FBbt_00003686', Meta: { Name: 'Kenyon cell', Description: 'A neuron.' } })
   assert.equal(digest.link, '')
   assert.ok(!digestToText(digest).includes('hosted or published'))
+})
+
+test('connectomeName reads the name through the words people put round it', () => {
+  assert.equal(connectomeName('FlyWire data'), 'FlyWire')
+  assert.equal(connectomeName('the FlyWire connectome dataset'), 'FlyWire')
+  assert.equal(connectomeName('hemibrain v1.2.1'), 'Hemibrain')
+  assert.equal(connectomeName('male CNS'), 'Male CNS')
+  // Something IN a connectome is not the connectome.
+  for (const other of ['hemibrain DA1 lPN', 'FlyWire neuron VFB_fw035286', 'optic lobe', 'medulla', '']) {
+    assert.equal(connectomeName(other), '', other)
+  }
+})
+
+test('two datasets under one connectome name: the one VFB calls a connectome', () => {
+  const rows = [
+    ...DATASETS,
+    { id: 'FANC1816', name: 'Female Adult Nerve Cord (FANC) version 1816 connectome neurons from Azevedo et al. (2024).' }
+  ]
+  assert.equal(pickConnectomeDataset(rows, 'FANC')?.id, 'FANC1816')
+  assert.equal(pickConnectomeDataset(DATASETS, 'FANC')?.id, 'Maniates_Selvin2020')
+  assert.equal(pickConnectomeDataset([], 'FANC'), null)
+})
+
+test('a connectome name goes to the dataset list even when the search returns its neurons', async () => {
+  __resetDatasetIndexCache()
+  const deps = makeDeps({
+    terms: ['the hemibrain'],
+    hits: { 'the hemibrain': [{ short_form: 'VFB_00101399', label: 'AB(R) on JRC_FlyEM_Hemibrain', original_label: 'AB(R) on JRC_FlyEM_Hemibrain' }] }
+  })
+  const r = await runHarness('Which GAL4 lines are in the hemibrain?', deps)
+  assert.equal(r.ledger.terms['the hemibrain'].id, 'Xu2020NeuronsV1point2point1')
+  assert.ok(!deps.calls.searches.includes('the hemibrain'))
+})
+
+test('the whole dataset list is asked for, and its image count is the one reported', async () => {
+  __resetDatasetIndexCache()
+  const deps = makeDeps({
+    terms: ['FlyWire'],
+    termInfo: {
+      Dorkenwald2023: {
+        Id: 'Dorkenwald2023', Name: 'FlyWire connectome neurons', Meta: { Name: '[FlyWire connectome neurons](Dorkenwald2023)' },
+        SuperTypes: ['Entity', 'Individual', 'DataSet'], Publications: [],
+        Queries: [{ query: 'DatasetImages', label: 'Images in dataset FlyWire connectome neurons', count: 208382 }]
+      }
+    }
+  })
+  const { runTool } = deps
+  let limit = null
+  deps.runTool = async (name, args) => {
+    if (args.query_type !== 'AllDatasets') return runTool(name, args)
+    limit = args.limit
+    return { rows: DATASETS.map(d => ({ id: d.id, name: d.name, image_count: d.id === 'Dorkenwald2023' ? 139255 : 1 })) }
+  }
+  const r = await runHarness('How many neurons are in the FlyWire data?', deps)
+  assert.equal(limit, 0)
+  assert.equal(r.ledger.terms.FlyWire.digest.queries.find(q => q.query_type === 'DatasetImages').count, 139255)
+})
+
+test('a DatasetImages query the plan runs itself reports images, not rows', async () => {
+  // The record offers no DatasetImages count here, so the step has to go to VFB.
+  __resetDatasetIndexCache()
+  const deps = makeDeps({ terms: ['FlyWire'] })
+  const { callStructured } = deps
+  deps.callStructured = async (o) => {
+    // The record does not answer it, so the step is not settled from the record.
+    if (o.schemaName === 'extract') return { ok: true, value: { relevant: false, answered: false, claim: '', verbatim: '' } }
+    const reply = await callStructured(o)
+    if (o.schemaName === 'plan') {
+      reply.value.steps = [{ id: 's1', tool: 'vfb_run_query', answers: ['how many'], args: { id: 'Dorkenwald2023', query_type: 'DatasetImages' } }]
+    }
+    return reply
+  }
+  let ran = 0
+  deps.runTool = async (name, args) => {
+    if (name === 'vfb_search_terms') return { response: { docs: [] } }
+    if (args.query_type === 'AllDatasets') return { rows: DATASETS.map(d => ({ id: d.id, name: d.name, image_count: 139255 })) }
+    if (args.query_type === 'DatasetImages') { ran++; return { count: 208382, count_status: 'exact', rows: [{ id: 'VFB_fw000001', name: 'x' }] } }
+    return { Id: args.id, Name: 'FlyWire connectome neurons', SuperTypes: ['DataSet'], Publications: [] }
+  }
+  const r = await runHarness('How many neurons are in the FlyWire data?', deps)
+  assert.equal(ran, 1)
+  const read = JSON.stringify(r.ledger)
+  assert.ok(read.includes('139255'))
+  assert.ok(!read.includes('208382'), 'the row count reaches nothing the answer reads')
 })

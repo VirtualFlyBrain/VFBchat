@@ -234,10 +234,17 @@ test('the shipped tier-7 tasks are well formed and exercise the whole feature', 
   // every run for a reason that has nothing to do with the code under test.
   for (const task of conversations) {
     for (const turn of task.turns) {
-      for (const id of [].concat(turn.expect?.context_carries_id || [])) {
+      for (const id of [].concat(turn.expect?.context_carries_id || [], turn.expect?.context_carries_any_id || [])) {
         assert.match(id, /^(FBbt|VFB|FBgn|FBal|FBti|FBtp|FBco)_[0-9a-zA-Z]+$/, `${task.id}: implausible id ${id}`)
       }
     }
   }
   assert.ok(SLOW_FOLLOWUP_MS > 0)
+})
+
+test('checkTurn: context_carries_any_id is met by one of the ids', () => {
+  const expect = { context_carries_any_id: ['FBbt_00047735', 'FBbt_00047736'] }
+  const observed = (id) => ({ answer: 'ok', followOns: [], context: { terms: [{ id, label: 'x' }] } })
+  assert.deepEqual(checkTurn(expect, observed('FBbt_00047736')), [])
+  assert.match(checkTurn(expect, observed('FBbt_00003748')).join(), /carries none of/)
 })

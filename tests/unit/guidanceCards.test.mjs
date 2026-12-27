@@ -138,3 +138,11 @@ test('similarity synth guidance demands the self-class figure first', () => {
   assert.match(g, /same cell type/)
   assert.match(g, /per registered neuron/)
 })
+
+test('a connectome asked about with driver lines gets told they are different things', () => {
+  const ids = (q) => selectCards(q).map(c => c.id)
+  assert.ok(ids('How many driver lines are there in the FlyWire data?').includes('connectome-drivers'))
+  assert.ok(ids('Which GAL4 lines are in the hemibrain?').includes('connectome-drivers'))
+  assert.ok(!ids('Which GAL4 lines label Kenyon cells?').includes('connectome-drivers'))
+  assert.ok(!ids('How many neurons are there in the FlyWire data?').includes('connectome-drivers'))
+})
