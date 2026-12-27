@@ -560,6 +560,7 @@ test('a DatasetImages query the plan runs itself reports images, not rows', asyn
   const deps = makeDeps({ terms: ['FlyWire'] })
   const { callStructured } = deps
   deps.callStructured = async (o) => {
+    if (o.schemaName === 'vfb_run_query_args') return { ok: true, value: { id: 'Dorkenwald2023', query_type: 'DatasetImages' } }
     // The record does not answer it, so the step is not settled from the record.
     if (o.schemaName === 'extract') return { ok: true, value: { relevant: false, answered: false, claim: '', verbatim: '' } }
     const reply = await callStructured(o)
