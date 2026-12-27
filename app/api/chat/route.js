@@ -77,7 +77,7 @@ import {
   validateProductionCompliance
 } from '../../../lib/runtimeConfig.js'
 import { ensureServedModels, servedModelsSnapshot, catalogueStatus } from '../../../lib/modelCatalogue.mjs'
-import { abortWhenDown, modelHealth, probeModel } from '../../../lib/modelHealth.mjs'
+import { abortWhenDown, modelHealth, probeModel, retryAfterMs, waitForTurn } from '../../../lib/modelHealth.mjs'
 import { describeRoleModels } from '../../../lib/roleProfiles.mjs'
 import { serviceIdentityBlock } from '../../../lib/serviceIdentity.mjs'
 
@@ -11260,6 +11260,9 @@ async function requestNoToolFallbackResponse({
 // one call that could not be configured at all. Left at the gateway default, a
 // reasoning model streams its whole chain of thought into a channel this reader
 // ignores — 34 to 73 seconds of empty pane before the first visible character.
+// The longest one written answer waits for the gateway's rate limit.
+const MODEL_BUSY_WAIT_MS = 120 * 1000
+
 async function streamSynthCompletion({ messages, model, apiBaseUrl, apiKey, sendEvent, onResponseId, sourceQuotes, sampling, silent = false, signal = undefined }) {
   // Fenced code blocks are held until their closing fence and released closed —
   // the synthesiser re-indents a copied configuration often enough to lose its
@@ -11270,35 +11273,51 @@ async function streamSynthCompletion({ messages, model, apiBaseUrl, apiKey, send
   // of a non-English turn is written for the gates and linkers, not the reader;
   // what the reader sees streams later, from the translation pass.
   const emitDelta = silent ? () => {} : (text) => sendEvent('delta', { text })
-  if (modelHealth.isDown()) return ''
-  const gone = new AbortController()
-  const stopWatching = abortWhenDown(modelHealth, () => gone.abort())
-  const callSignal = signal ? AbortSignal.any([signal, gone.signal]) : gone.signal
+  const startedAt = Date.now()
   let res
-  try {
-    res = await fetch(`${apiBaseUrl}${CHAT_COMPLETIONS_ENDPOINT}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-      body: JSON.stringify({
-        model,
-        messages,
-        stream: true,
-        ...(sampling && typeof sampling === 'object' ? sampling : {})
-      }),
-      signal: callSignal
-    })
-  } catch {
-    // Network failure reaching ELM — degrade rather than crash the request.
-    stopWatching()
-    if (!signal?.aborted) modelHealth.record(false, 0)
-    return ''
+  let toldBusy = false
+  while (true) {
+    const withinMs = MODEL_BUSY_WAIT_MS - (Date.now() - startedAt)
+    if (modelHealth.pauseLeft() && !toldBusy) {
+      toldBusy = true
+      sendEvent('status', { message: 'The AI model is busy — waiting for a turn', phase: 'llm' })
+    }
+    if (!(await waitForTurn(modelHealth, { withinMs, signal }))) return ''
+    if (modelHealth.isDown()) return ''
+    const gone = new AbortController()
+    const stopWatching = abortWhenDown(modelHealth, () => gone.abort())
+    const callSignal = signal ? AbortSignal.any([signal, gone.signal]) : gone.signal
+    try {
+      res = await fetch(`${apiBaseUrl}${CHAT_COMPLETIONS_ENDPOINT}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+        body: JSON.stringify({
+          model,
+          messages,
+          stream: true,
+          ...(sampling && typeof sampling === 'object' ? sampling : {})
+        }),
+        signal: callSignal
+      })
+    } catch {
+      // Network failure reaching ELM — degrade rather than crash the request.
+      if (!signal?.aborted) modelHealth.record(false, 0)
+      return ''
+    } finally {
+      // Replying, or failed: from here a slow answer is left to finish.
+      stopWatching()
+    }
+    modelHealth.record(res.ok, res.status)
+    if (res.status !== 429) break
+    // Refused for our rate, not for this request: wait and ask again.
+    await res.text().catch(() => '')
+    modelHealth.slowDown(retryAfterMs(res.headers.get('retry-after')))
   }
-  // Replying: from here a slow answer is left to finish.
-  stopWatching()
-  modelHealth.record(res.ok, res.status)
 
   if (!res.ok || !res.body) {
     const text = await res.text().catch(() => '')
+    // The status and the gateway's own words, never the question.
+    if (!res.ok) console.error(`[VFBchat] MODEL REPLY FAILED | HTTP ${res.status} | ${text.replace(/\s+/g, ' ').slice(0, 200)}`)
     let content = ''
     try { content = JSON.parse(text)?.choices?.[0]?.message?.content || '' } catch { content = '' }
     if (content) content = fences.push(content) + fences.flush()
@@ -11577,6 +11596,9 @@ async function runRoleHarnessForRequest({ priorMessages, lastAssistantText = '',
       modelHealth,
       toolDefs: buildHarnessToolCatalogue(),
       executeTool: (name, args) => executeFunctionTool(name, args, ctx),
+      // The tools' own checks compare VFB's English records with the question.
+      // Given the German one, they refused Kenyon cell for "Kenyon-Zellen".
+      onEnglishQuestion: (english) => { ctx.userMessage = english },
       // `parsed` is the caller's single parse of this result. Parsing it again
       // here was one of five materialisations of the same payload, all alive at
       // once — see lib/liveHarness.mjs.
@@ -11841,8 +11863,8 @@ async function runRoleHarnessForRequest({ priorMessages, lastAssistantText = '',
     // #45). The ungated list is now used only when the question asked for
     // images/results and the digest previews had none to offer; a
     // definitional or quantitative answer gets no gallery.
-    const listIntent = isListQuestion(userMessage || '')
-    const kinds = questionKinds(userMessage || '')
+    const listIntent = isListQuestion(ctx.userMessage || '')
+    const kinds = questionKinds(ctx.userMessage || '')
     const imageIntent = kinds.has('individual_images')
     // A question on a non-visual axis — expression, connectivity, stocks,
     // datasets, papers, similarity — is not answered by pictures of the term.
