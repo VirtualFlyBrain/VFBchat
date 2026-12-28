@@ -36,6 +36,9 @@ import assert from 'node:assert/strict'
 import {
   exactTermMatchId,
   pickBestTermId,
+  sameKindAlternatives,
+  matchingSynonym,
+  resolvedIdForName,
   searchCandidateLabels,
   runHarness
 } from '../../lib/orchestrator.mjs'
@@ -245,4 +248,30 @@ test('an individual is still resolvable by its own name, accession and all', () 
   // And an ordinary class is untouched by any of this.
   assert.equal(pickBestTermId(KENYON_SINGULAR, 'Kenyon cell'), 'FBbt_00003686')
   assert.equal(pickBestTermId(FANC_SEARCH, 'Fancl'), 'FBgn0037781')
+})
+
+test('"mAL neuron" is a fru-mAL neuron, not the mAL-PN neuron', () => {
+  // Real search, December 2026. Split at the hyphen, "mAL-PN" carried the word
+  // and was the shorter guess, so mAL questions were answered about another type.
+  const doc = (short_form, original_label, synonym, facets) => ({ short_form, original_label, label: `${synonym} (${original_label})`, synonym: [synonym], facets_annotation: facets })
+  const docs = [
+    doc('VFB_00102dvm', 'mAL3_L#1 (FAFB:1180353)', 'putative mAL (aDT-b) neuron 1180354 KM', ['Individual', 'Neuron']),
+    doc('FBbt_00052693', 'adult fruitless aDT-b neuron', 'adult fru-mAL neuron', ['Class', 'Neuron']),
+    doc('FBbt_00049451', 'adult mAL-PN lateral horn input neuron', 'mAL-PN', ['Class', 'Neuron'])
+  ]
+  const pick = (name) => pickBestTermId({ response: { docs } }, name)
+  assert.equal(pick('mAL neuron'), 'FBbt_00052693')
+  assert.equal(pick('mAL-PN neuron'), 'FBbt_00049451')
+  // Two names for one type, so there is no other reading to offer.
+  const search = { response: { docs } }
+  assert.deepEqual(sameKindAlternatives(search, 'mAL neuron', 'FBbt_00052693'), [])
+  assert.equal(matchingSynonym(search, 'mAL neuron', 'FBbt_00052693'), 'adult fru-mAL neuron')
+  assert.equal(matchingSynonym(search, 'aDT-b neuron', 'FBbt_00052693'), '')
+})
+
+test('a tool given a name the run has resolved gets that id, not a second lookup', () => {
+  const ledger = { terms: { 'mAL neurons': { id: 'FBbt_00052693' }, LPLC2: { id: 'FBbt_00111763' }, T9: { id: null } } }
+  assert.equal(resolvedIdForName(ledger, 'mAL'), 'FBbt_00052693')
+  assert.equal(resolvedIdForName(ledger, 'LPLC2 neuron'), 'FBbt_00111763')
+  for (const other of ['mAL-PN', 'T9', 'VFB_jrchk06p', '']) assert.equal(resolvedIdForName(ledger, other), '', other)
 })

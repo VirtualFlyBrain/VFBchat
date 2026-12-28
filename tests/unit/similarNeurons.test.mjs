@@ -9,7 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  pickSeedIndividuals, parseSimilarityHits, groupSimilarByClass, summariseSimilarity
+  pickSeedIndividuals, subtypeIds, parseSimilarityHits, groupSimilarByClass, summariseSimilarity
 } from '../../lib/similarNeurons.mjs'
 import { parseMarkdownLinks } from '../../lib/markdownLinks.mjs'
 import { pickQueriesByIntent, maybeInjectSimilarityStep } from '../../lib/orchestrator.mjs'
@@ -79,9 +79,50 @@ test('a class held in one dataset still yields seeds', () => {
   assert.deepEqual(pickSeedIndividuals(one, { cap: 3 }).map(s => s.id), ['VFB_x1', 'VFB_x2'])
 })
 
-test('an individual typed as another class is not seeded from', () => {
+test('exactly typed neurons are seeded from before anything else', () => {
   const seeds = pickSeedIndividuals(IMAGES, { classId: LPLC2, cap: 10 })
-  assert.ok(!seeds.some(s => s.id === 'VFB_zzz00001'), JSON.stringify(seeds))
+  assert.equal(seeds.at(-1).id, 'VFB_zzz00001')
+})
+
+const T4 = 'FBbt_00003731'
+const t4row = (id, sub, dataset) => ({ id: `VFB_${id}`, label: `[${id}](VFB_${id})`, parent: `[T4${sub} neuron](FBbt_0000373${'abcd'.indexOf(sub) + 2})`, dataset })
+const CNS09 = '[Male CNS version 0.9 connectome neurons from Berg et al. (2025).](Berg2025)'
+const CNS10 = '[Male CNS version 1.0 connectome neurons from Berg et al. (2025).](Berg2025a)'
+
+test('neurons typed as a subtype are seeds for the broader type', () => {
+  // VFB types a neuron as specifically as it can: not one of 21,088 T4 neurons,
+  // 19,216 Kenyon cells or 184 mAL neurons carries the broad class itself, and
+  // every one was discarded, so the answer said VFB held none to compare.
+  const seeds = pickSeedIndividuals({ rows: ['a', 'b'].map(x => t4row(`n${x}`, x, CNS10)) }, { classId: T4, cap: 3 })
+  assert.deepEqual(seeds.map(s => s.id), ['VFB_na', 'VFB_nb'])
+})
+
+test('seeds move across subtypes, and two releases of one connectome are one source', () => {
+  const rows = [
+    t4row('c1', 'b', `${CNS10}, ${CNS09}`), t4row('c2', 'b', `${CNS09}, ${CNS10}`), t4row('c3', 'c', `${CNS10}, ${CNS09}`),
+    t4row('f1', 'b', '[FlyWire connectome neurons](Dorkenwald2023)'), t4row('f2', 'a', '[FlyWire connectome neurons](Dorkenwald2023)')
+  ]
+  assert.deepEqual(pickSeedIndividuals({ rows }, { classId: T4, cap: 3 }).map(s => s.id), ['VFB_c1', 'VFB_f2', 'VFB_c3'])
+  assert.deepEqual([...subtypeIds({ rows })].sort(), ['FBbt_00003732', 'FBbt_00003733', 'FBbt_00003734'])
+})
+
+test('a neighbour of a subtype is the focus, counted once, and not another cell type', () => {
+  const hit = (id, score, ...ids) => ({ id, name: id, score, classes: ids.map(t => ({ target: t, text: t })), seedId: 's' })
+  const g = groupSimilarByClass(
+    [hit('n1', 0.9, 'FBbt_00003732', 'FBbt_00003733'), hit('n2', 0.7, 'FBbt_00003733'), hit('n3', 0.5, LC4)],
+    { focusId: T4, focusLabel: 'T4 neuron', familyIds: ['FBbt_00003732', 'FBbt_00003733'] }
+  )
+  assert.deepEqual([g.self.label, g.self.neurons, g.self.bestScore], ['T4 neuron', 2, 0.9])
+  assert.deepEqual(g.others.map(o => o.id), [LC4])
+})
+
+test('the closest match in a named dataset says whether it is a kind of the class asked about', () => {
+  const claim = (sameType) => summariseSimilarity({
+    resolved: { id: T4, label: 'T4 neuron' }, seed_neurons: [{ label: 'c1' }], similar_classes: [], neurons_compared: 5,
+    requested_dataset: { label: 'the hemibrain', considered: 2, seedKnown: true, seedTypes: ['neuron'], sharedClasses: [], sameType, hit: { id: 'VFB_x', name: 'x', score: 0.6, type: 'T4a neuron' } }
+  }).claim
+  assert.match(claim(true), /records its type as T4a neuron, which is a kind of T4 neuron/)
+  assert.match(claim(false), /records its type as T4a neuron, not as a kind of T4 neuron/)
 })
 
 test('no images means no seeds, so the caller can say so rather than guess', () => {
@@ -115,14 +156,17 @@ test('the self-class is reported separately, never dropped and never mixed in', 
   const g = groupSimilarByClass(hits, { focusId: LPLC2, seedIds: ['VFB_jrchk06p'] })
   assert.equal(g.self.id, LPLC2)
   assert.equal(g.self.neurons, 2, 'the seed itself is excluded from its own result')
-  assert.deepEqual(g.others.map(x => x.id), [VPND1, LC4])
-  assert.equal(g.others[1].neurons, 2)
-  assert.equal(g.others[1].bestScore, 0.46)
+  // The one VPNd1 neuron is an LPLC2 neuron under its second type. Listing it as
+  // another cell type counted it twice.
+  assert.deepEqual(g.others.map(x => x.id), [LC4])
+  assert.equal(g.others[0].neurons, 2)
+  assert.equal(g.others[0].bestScore, 0.46)
 })
 
 test('groups sort by best score, not by how many neurons carry the type', () => {
-  const g = groupSimilarByClass(parseSimilarityHits(SIMILAR), { focusId: LPLC2, seedIds: [] })
-  assert.ok(g.others[0].bestScore >= g.others[1].bestScore)
+  const g = groupSimilarByClass(parseSimilarityHits(SIMILAR), { seedIds: [] })
+  assert.ok(g.others.length >= 3)
+  g.others.slice(1).forEach((o, i) => assert.ok(g.others[i].bestScore >= o.bestScore))
 })
 
 test('a neuron reached from two seeds is counted once', () => {
@@ -153,7 +197,7 @@ test('the claim names the similar cell types with their scores', () => {
   const { claim, rows } = summariseSimilarity(payload())
   assert.match(claim, /lobula columnar neuron LC4 \(FBbt_00003874\)/)
   assert.match(claim, /best score 0\.46/)
-  assert.deepEqual(rows.map(r => r.id), [VPND1, LC4])
+  assert.deepEqual(rows.map(r => r.id), [LC4])
 })
 
 test('the claim says the similarity was computed per neuron, not per class', () => {
