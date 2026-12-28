@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  curatedData, matchRegionKey, curatedCountsForRegion, curatedNoteForRegion, curatedAnswerRules
+  curatedData, matchRegionKey, curatedCountsForRegion, curatedNoteForRegion, curatedAnswerRules, curatedDatasetNeurons
 } from '../../lib/curatedNeuronCounts.mjs'
 import { renderNeuronCountEstimate } from '../../lib/neuronCount.mjs'
 
@@ -101,4 +101,16 @@ test('answer rules travel with the data', () => {
   const rules = curatedAnswerRules()
   assert.ok(rules.length >= 5)
   assert.ok(rules.some(r => /no single species-level neuron count/i.test(r)))
+})
+
+test('dataset neuron counts: neurons apart from glia, and dropped once VFB has moved on', () => {
+  assert.deepEqual(curatedDatasetNeurons('FANC1816', 22005), {
+    neurons: 20036, glia: 1969, withImage: 19047, page: 'https://www.virtualflybrain.org/docs/data/em/fanc/'
+  })
+  // VFB's BANC page and its dataset list differ by five.
+  assert.equal(curatedDatasetNeurons('Bates2026', 145948).neurons, 145943)
+  assert.equal(curatedDatasetNeurons('Bates2026', 150000), null)
+  assert.equal(curatedDatasetNeurons('Bates2026', null), null)
+  assert.equal(curatedDatasetNeurons('Chiang2010', 100), null)
+  assert.equal(curatedDatasetNeurons('constructor', 1), null)
 })

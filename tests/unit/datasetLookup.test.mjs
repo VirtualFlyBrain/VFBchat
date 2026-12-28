@@ -20,12 +20,13 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { connectomeName } from '../../lib/connectomeNames.mjs'
+import { detectFastPath } from '../../lib/planner.mjs'
 
 import {
   datasetDescribingWords,
   datasetNameTokens,
   matchDatasetIndex,
-  connectomeName,
   pickConnectomeDataset,
   versionLast,
   __resetDatasetIndexCache,
@@ -577,7 +578,7 @@ test('a DatasetImages query the plan runs itself reports images, not rows', asyn
     if (args.query_type === 'DatasetImages') { ran++; return { count: 208382, count_status: 'exact', rows: [{ id: 'VFB_fw000001', name: 'x' }] } }
     return { Id: args.id, Name: 'FlyWire connectome neurons', SuperTypes: ['DataSet'], Publications: [] }
   }
-  const r = await runHarness('How many neurons are in the FlyWire data?', deps)
+  const r = await runHarness('List images from the FlyWire data', deps)
   assert.equal(ran, 1)
   const read = JSON.stringify(r.ledger)
   assert.ok(read.includes('139255'))
@@ -610,4 +611,29 @@ test('the model is never shown "version 888 connectome neurons"', async () => {
   assert.equal(r.ledger.terms.BANC.id, 'Bates2026')
   assert.ok(read.includes('145948'))
   assert.doesNotMatch(read, /888 connectome neurons/)
+})
+
+test('FANC: the answer is given its neurons, not its cells or its images', async () => {
+  __resetDatasetIndexCache()
+  const deps = makeDeps({ terms: ['FANC'] })
+  deps.runTool = async (name, args) => {
+    if (name === 'vfb_search_terms') return { response: { docs: [] } }
+    const long = 'Female Adult Nerve Cord (FANC) version 1816 connectome neurons from Azevedo et al. (2024).'
+    if (args.query_type === 'AllDatasets') return { rows: [{ id: 'FANC1816', name: long, image_count: 22005 }] }
+    return { Id: 'FANC1816', Name: long, SuperTypes: ['DataSet'], Publications: [], Queries: [{ query: 'DatasetImages', label: `Images in dataset ${long}`, count: 55973 }] }
+  }
+  const r = await runHarness('How many neurons are in FANC?', deps)
+  assert.ok(r.ledger.evidence.some(e => /VFB holds 20,036 neurons and 1,969 glia/.test(e.claim)))
+  assert.equal(r.ledger.terms.FANC.digest.queries.find(q => q.query_type === 'DatasetImages').count, 19047)
+})
+
+test('a count of a whole connectome needs no plan; anything narrower still does', () => {
+  for (const q of ['How many neurons are in the FANC connectome?', 'How many neurons are in FANC?', 'how many glia are there in the FANC dataset', 'How many neurons does VFB have from MANC?', 'How many images are in the male CNS data?']) {
+    const plan = detectFastPath(q)
+    assert.equal(plan?.steps[0].tool, 'vfb_get_term_info', q)
+    assert.equal(plan.terms_to_resolve.length, 1, q)
+  }
+  for (const q of ['How many neurons in FANC are cholinergic?', 'How many neurons are in the medulla?', 'How many Kenyon cells are in the hemibrain?', 'How many neurons are in FANC and MANC?', 'How many driver lines are there in the FlyWire data?']) {
+    assert.equal(detectFastPath(q), null, q)
+  }
 })

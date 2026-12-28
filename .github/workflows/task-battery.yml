@@ -41,16 +41,9 @@ on:
       - package.json
       - package-lock.json
       - .github/workflows/task-battery.yml
-  pull_request:
-    branches: [ main ]
-    paths:
-      - app/**
-      - lib/**
-      - scripts/run-task-battery.mjs
-      - tests/task-battery/**
-      - package.json
-      - package-lock.json
-      - .github/workflows/task-battery.yml
+  # No pull_request trigger: every branch push already runs this, and the result
+  # shows on the PR. Running it twice at once doubled the load on ELM's shared
+  # rate limit, which slowed both runs and the live chat.
 
 permissions:
   contents: write
