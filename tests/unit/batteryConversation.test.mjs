@@ -248,3 +248,11 @@ test('checkTurn: context_carries_any_id is met by one of the ids', () => {
   assert.deepEqual(checkTurn(expect, observed('FBbt_00047736')), [])
   assert.match(checkTurn(expect, observed('FBbt_00003748')).join(), /carries none of/)
 })
+
+test('checkTurn: mentions_any is met by one whole word, not part of one', () => {
+  const expect = { mentions_any: ['145,943', '145,948'] }
+  const say = (answer) => checkTurn(expect, { answer, followOns: [], context: { terms: [] } })
+  assert.deepEqual(say('VFB holds [145,948](https://x) neurons.'), [])
+  assert.deepEqual(say('It has 145,943 neurons.'), [])
+  assert.match(say('It has 1145,943 neurons.').join(), /mentions none of/)
+})
