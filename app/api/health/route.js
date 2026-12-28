@@ -8,10 +8,13 @@
 import { getConfiguredApiBaseUrl, getConfiguredApiKey, getConfiguredModel } from '../../../lib/runtimeConfig.js'
 import { roleRequestOptions } from '../../../lib/roleProfiles.mjs'
 import { modelHealth, probeModel } from '../../../lib/modelHealth.mjs'
+import { startSavedAnswers } from '../../../lib/savedAnswers.mjs'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
+  // The status page asks every minute, so this is the first to know of a restart.
+  startSavedAnswers()
   let model
   try {
     model = await probeModel({

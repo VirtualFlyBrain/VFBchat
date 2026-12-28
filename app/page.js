@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { EXAMPLE_QUESTIONS } from '../lib/exampleQuestions.mjs'
 import { NEGATIVE_FEEDBACK_REASON_CODES } from '../lib/feedback.js'
 import {
   GRAPH_PALETTE,
@@ -1056,6 +1057,18 @@ const ChatMessage = memo(function ChatMessage({
           ))}
         </div>
       )}
+      {msg.saved && (
+        <div style={{ marginTop: '8px', fontSize: '0.72em', color: '#a0a0a0' }}>
+          Answer prepared on {new Date(msg.saved.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.{' '}
+          <button
+            type="button"
+            onClick={() => onAskFollowOn && onAskFollowOn(msg.saved.question, null)}
+            style={{ background: 'none', border: 'none', color: '#7fb2e6', textDecoration: 'underline', cursor: 'pointer', fontSize: '1em', padding: 0 }}
+          >
+            Ask again now
+          </button>
+        </div>
+      )}
       {msg.role === 'assistant' && msg.responseId ? <ResponseIdentifier responseId={msg.responseId} /> : null}
     </div>
   )
@@ -1235,14 +1248,11 @@ export default function Home() {
 - Use this tool to enhance your understanding of neuroscience concepts
 - See the [Privacy Notice](/privacy) for more information
 
-Here are some example queries you can try:
-- What neurons are involved in visual processing?
-- Show me images of Kenyon cells
-- How does the olfactory system work in flies?
-- Find neurons similar to DA1 using NBLAST
-- What genes are expressed in the antennal lobe?
+Choose an example below, or ask your own question.
 
-Feel free to ask about neural circuits, gene expression, connectome data, or any VFB-related topics!`)])
+Feel free to ask about neural circuits, gene expression, connectome data, or any VFB-related topics!`, {
+        followOns: EXAMPLE_QUESTIONS.map(q => ({ kind: 'ask', label: q, query: q }))
+      })])
     }
   }, [fetchRateInfo])
   /* eslint-enable react-hooks/exhaustive-deps */
@@ -1371,6 +1381,8 @@ Feel free to ask about neural circuits, gene expression, connectome data, or any
           messages: outboundMessages,
           scene,
           context: contextRef.current || undefined,
+          // This page says when an answer was prepared earlier, and offers to ask again.
+          acceptSaved: true,
           focus: (focus && focus.id && focus.query_type)
             ? { id: focus.id, query_type: focus.query_type }
             : undefined
@@ -1445,6 +1457,7 @@ Feel free to ask about neural circuits, gene expression, connectome data, or any
                   followOns: data.followOns,
                   sources: data.sources,
                   terms: data.terms,
+                  saved: data.savedAt ? { at: data.savedAt, question: textToSend } : null,
                   requestId: data.requestId,
                   responseId: data.responseId
                 })

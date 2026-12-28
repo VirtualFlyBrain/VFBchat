@@ -78,6 +78,7 @@ import {
 } from '../../../lib/runtimeConfig.js'
 import { ensureServedModels, servedModelsSnapshot, catalogueStatus } from '../../../lib/modelCatalogue.mjs'
 import { abortWhenDown, modelHealth, probeModel, retryAfterMs, waitForTurn } from '../../../lib/modelHealth.mjs'
+import { isRefreshRequest, savedAnswers, startSavedAnswers, unfitToSave } from '../../../lib/savedAnswers.mjs'
 import { noteFailure, withFailureList, withLookupFailures } from '../../../lib/toolLookups.mjs'
 import { PRIORITY } from '../../../lib/callGate.mjs'
 import { describeRoleModels } from '../../../lib/roleProfiles.mjs'
@@ -11959,6 +11960,7 @@ async function runRoleHarnessForRequest({ priorMessages, lastAssistantText = '',
       // button; the prose only carries it when the user asked for it.
       reproduction: live.reproduction || null,
       modelUnavailable: Boolean(live.modelUnavailable),
+      lookupsFailed: Boolean(live.lookupsFailed),
       context: live.context
     }
   } finally {
@@ -11967,7 +11969,48 @@ async function runRoleHarnessForRequest({ priorMessages, lastAssistantText = '',
 }
 
 
+/** What the client is given for a finished run, less what belongs to the request. */
+function resultPayload(result) {
+  return {
+    response: result.responseText,
+    images: result.images,
+    graphs: result.graphs,
+    tables: result.tables || [],
+    followOns: result.followOns || [],
+    sources: result.sources || [],
+    terms: result.terms || [],
+    reproduction: result.reproduction || null,
+    // True when the model did not reply and the answer is VFB's data alone,
+    // so that a client can offer to ask again.
+    modelUnavailable: Boolean(result.modelUnavailable),
+    // What this turn resolved, folded into what earlier turns resolved. The
+    // client stores it and posts it back next time; that round trip is the
+    // whole session store.
+    context: result.context || null
+  }
+}
+
+/** Prepare the answer to one of our own example questions (lib/savedAnswers.mjs). */
+async function prepareExample(question) {
+  const startedAt = Date.now()
+  let reason = 'failed'
+  try {
+    const result = await runRoleHarnessForRequest({
+      priorMessages: [], sendEvent: () => {},
+      apiBaseUrl: getConfiguredApiBaseUrl(), apiKey: getConfiguredApiKey(), apiModel: getConfiguredModel(),
+      userMessage: question, scene: {}, context: null, focus: null,
+      signal: AbortSignal.timeout(5 * 60 * 1000)
+    })
+    reason = unfitToSave(result)
+    if (!reason && !savedAnswers.save(question, resultPayload(result))) reason = 'not-an-example'
+  } catch { /* said below; the answer kept before, if any, stands */ }
+  console.log(`[VFBchat] EXAMPLE ANSWER | saved=${!reason} | ${reason ? `reason=${reason} | ` : ''}ms=${Date.now() - startedAt}`)
+  return Response.json({ saved: !reason, reason })
+}
+
 export async function POST(request) {
+  if (isRefreshRequest(request)) return prepareExample(String((await request.json())?.question || ''))
+  startSavedAnswers()
   ensureGovernanceStorage()
   const startTime = Date.now()
   const requestId = createRequestId()
@@ -12139,6 +12182,18 @@ export async function POST(request) {
     }
   }
 
+  const saved = savedAnswers.find({ message, messages, focus, accepts: body.acceptSaved === true })
+  if (saved) {
+    return buildSseResponse(async (sendEvent) => {
+      const responseId = `local-${requestId}`
+      await finalizeGovernanceEvent({
+        requestId, responseId, clientIp, startTime, rateCheck, message,
+        responseText: saved.payload.response, imagesCount: saved.payload.images?.length || 0
+      })
+      sendEvent('result', { ...saved.payload, newScene: scene, requestId, responseId, savedAt: saved.savedAt })
+    }, { clientSignal: request.signal })
+  }
+
   return buildSseResponse(async (sendEvent, signal) => {
     // Minimize BEFORE anything else looks at the history. Every prior assistant
     // turn in this product is mostly apparatus — VFB URLs with hover titles,
@@ -12248,21 +12303,7 @@ export async function POST(request) {
       })
 
       sendEvent('result', {
-        response: result.responseText,
-        images: result.images,
-        graphs: result.graphs,
-        tables: result.tables || [],
-        followOns: result.followOns || [],
-        sources: result.sources || [],
-        terms: result.terms || [],
-        reproduction: result.reproduction || null,
-        // True when the model did not reply and the answer is VFB's data alone,
-        // so that a client can offer to ask again.
-        modelUnavailable: Boolean(result.modelUnavailable),
-        // What this turn resolved, folded into what earlier turns resolved. The
-        // client stores it and posts it back next time; that round trip is the
-        // whole session store.
-        context: result.context || null,
+        ...resultPayload(result),
         newScene: scene,
         requestId,
         responseId
