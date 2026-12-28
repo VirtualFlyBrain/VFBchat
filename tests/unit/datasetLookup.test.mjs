@@ -637,3 +637,13 @@ test('a count of a whole connectome needs no plan; anything narrower still does'
     assert.equal(detectFastPath(q), null, q)
   }
 })
+
+test('"mAL neurons" planned as a bare "mAL" is a neuron, not the gene mal; "fru neurons" may be the gene', async () => {
+  const gene = (id, label) => ({ short_form: id, label: `${label} (${id})`, original_label: label, facets_annotation: ['Gene', 'Class'] })
+  const mal = { short_form: 'FBbt_00052693', label: 'adult fru-mAL neuron (adult fruitless aDT-b neuron)', original_label: 'adult fruitless aDT-b neuron', synonym: ['adult fru-mAL neuron'], facets_annotation: ['Class', 'Neuron'] }
+  const hits = { mAL: [gene('FBgn0002641', 'mal')], 'mAL neuron': [mal], fru: [gene('FBgn0004652', 'fru')], 'fru neuron': [mal] }
+  const a = await runHarness('Which hemibrain neurons are most similar to mAL neurons?', makeDeps({ terms: ['mAL'], hits }))
+  assert.equal(a.ledger.terms.mAL.id, 'FBbt_00052693')
+  const b = await runHarness('Tell me about fru neurons', makeDeps({ terms: ['fru'], hits }))
+  assert.equal(b.ledger.terms.fru.id, 'FBgn0004652')
+})

@@ -37,7 +37,7 @@ import { safeToolArgs, safeText } from '../../../lib/safeToolArgs.mjs'
 import { createRunSignal, throwIfAborted, isRunAbortedWith, NOBODY_WAITING } from '../../../lib/runSignal.mjs'
 import { parseScrnaseqClusters, parseClusterExpression, extractRequestedGenes, buildExpressionMatrix, renderExpressionMarkdown } from '../../../lib/scrnaseq.mjs'
 import { parseSplitRows, parseStockRows, intersectSplitStocks } from '../../../lib/splitStocks.mjs'
-import { pickSeedIndividuals, parseSimilarityHits, groupSimilarByClass } from '../../../lib/similarNeurons.mjs'
+import { pickSeedIndividuals, subtypeIds, parseSimilarityHits, groupSimilarByClass } from '../../../lib/similarNeurons.mjs'
 import { datasetAsked, groupHitsByDataset, bestHitInDataset } from '../../../lib/datasetAxis.mjs'
 import { parseMarkdownLinks } from '../../../lib/markdownLinks.mjs'
 import { minimizeHistory } from '../../../lib/conversationContext.mjs'
@@ -7835,6 +7835,7 @@ async function findSimilarNeuronsTool(client, args = {}, context = {}) {
 
   const isClass = /^FBbt_/i.test(id)
   let candidates = []
+  let familyIds = new Set()
   if (isClass) {
     // Hop 1: the class's registered individuals. The full list is fetched (limit
     // 0 = unlimited) rather than a first page, because the rows come back grouped
@@ -7845,6 +7846,7 @@ async function findSimilarNeuronsTool(client, args = {}, context = {}) {
         id, query_type: 'ListAllAvailableImages', limit: 0
       }))
       candidates = pickSeedIndividuals(images, { classId: id, cap: SIMILARITY_PROBE_CAP })
+      familyIds = subtypeIds(images)
     } catch { candidates = [] }
     if (!candidates.length) {
       return JSON.stringify({
@@ -7887,7 +7889,7 @@ async function findSimilarNeuronsTool(client, args = {}, context = {}) {
     })
   }
 
-  const grouped = groupSimilarByClass(hits, { focusId: isClass ? id : '', seedIds: used.map(s => s.id) })
+  const grouped = groupSimilarByClass(hits, { focusId: isClass ? id : '', focusLabel: label, familyIds: [...familyIds], seedIds: used.map(s => s.id) })
 
   // The dataset axis. Two distinct things the question can want from the same
   // hit list, and 3.9.2 answered neither:
@@ -7916,6 +7918,7 @@ async function findSimilarNeuronsTool(client, args = {}, context = {}) {
         ...best,
         label: wanted.label,
         seedTypes: seedClasses.map(c => c.text),
+        sameType: best.hit.classes.some(c => c.target === id || familyIds.has(c.target)),
         hit: {
           id: best.hit.id,
           name: best.hit.name,
