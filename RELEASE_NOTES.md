@@ -4,6 +4,13 @@ This file summarizes the release notes inferred from git tags (tag message/annot
 
 ---
 
+## v4.2.30
+- Neuron counts for connectomes are now right.
+
+  - FANC is given as 20,036 neurons and 1,969 glia, instead of counting them together.
+  - A dataset's version number is no longer read as a neuron count, as had happened with BANC version 888.
+  - Simple questions such as "How many neurons are in FANC?" need fewer steps to answer.
+
 ## v4.2.29
 - The chat now recognises connectomes by name.
 
