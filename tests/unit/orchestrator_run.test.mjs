@@ -1663,6 +1663,7 @@ test('displaceBackReferences drops the planner\'s substituted term and re-aims i
 test('unplannedQuestionIds finds the ids a question carries, and only ids', async () => {
   const { unplannedQuestionIds } = await import('../../lib/orchestrator.mjs')
   assert.deepEqual(unplannedQuestionIds('What does VFB_jrchjtk6 connect to downstream?', []), ['VFB_jrchjtk6'])
+  assert.deepEqual(unplannedQuestionIds('What is similar to VFB_jrchjtdb?', []), ['VFB_jrchjtdb'], 'an id of letters only')
   assert.deepEqual(unplannedQuestionIds('What is VFB_00102107?', ['VFB_00102107']), [])
   assert.deepEqual(unplannedQuestionIds('Compare FBbt_00003748 with VFB_fw035286', []), ['FBbt_00003748', 'VFB_fw035286'])
   assert.deepEqual(unplannedQuestionIds('How do I install VFB_connect?', []), [])

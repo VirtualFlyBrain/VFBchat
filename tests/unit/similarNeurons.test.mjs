@@ -319,3 +319,23 @@ test('a non-neuron term is not routed to NBLAST', () => {
   maybeInjectSimilarityStep(l, l.question)
   assert.equal(l.plan.length, 0)
 })
+
+test('for one neuron the numbers add up, and its closest neurons are named', () => {
+  const hit = (id, score, ...types) => ({ id, name: `N${id}`, score, classes: types.map(t => ({ target: t, text: t })) })
+  const hits = [hit('1', 0.8, 'A', 'B'), hit('2', 0.7, 'A'), hit('3', 0.5, 'C', 'D')]
+  const g = groupSimilarByClass(hits, { familyIds: ['A', 'B'], seedIds: ['0'] })
+  const payload = { resolved: { id: 'VFB_0', label: 'N0' }, seed_neurons: [], neurons_compared: g.neurons, self_class: g.self, similar_classes: g.others, by_dataset: [], top_neurons: [{ name: 'N1', score: 0.8, dataset: 'hemibrain' }, { name: 'N2', score: 0.7, dataset: 'FAFB' }] }
+  const { claim } = summariseSimilarity(payload)
+  assert.match(claim, /Of the 3 nearest morphological neighbours, 2 share a cell type with it/)
+  assert.match(claim, /cell types of the other 1 \(a neuron can have more than one type, so these overlap\) are: C/)
+  assert.match(claim, /1\. N1, score 0\.8, from hemibrain; 2\. N2, score 0\.7, from FAFB/)
+  const type = { ...payload, resolved: { id: 'FBbt_1', label: 'T' } }
+  assert.doesNotMatch(summariseSimilarity(type).claim, /closest neurons are/)
+  assert.match(summariseSimilarity(type, { nameNeurons: true }).claim, /closest neurons are/)
+})
+
+test('ids are given when they are asked for', () => {
+  const payload = { resolved: { id: 'VFB_0', label: 'N0' }, similar_classes: [], self_class: null, neurons_compared: 1, by_dataset: [], top_neurons: [], requested_dataset: { label: 'FlyWire', considered: 2, seedKnown: false, hit: { id: 'VFB_9', name: 'N9', score: 0.68, type: 'T' } } }
+  assert.match(summariseSimilarity(payload, { withIds: true }).claim, /closest neuron to N0 \(VFB ID VFB_0\) in FlyWire is N9 \(VFB ID VFB_9\)/)
+  assert.doesNotMatch(summariseSimilarity(payload).claim, /VFB_/)
+})

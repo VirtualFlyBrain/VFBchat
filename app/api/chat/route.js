@@ -40,7 +40,7 @@ import { parseSplitRows, parseStockRows, intersectSplitStocks } from '../../../l
 import { pickSeedIndividuals, subtypeIds, parseSimilarityHits, groupSimilarByClass } from '../../../lib/similarNeurons.mjs'
 import { datasetAsked, groupHitsByDataset, bestHitInDataset } from '../../../lib/datasetAxis.mjs'
 import { parseMarkdownLinks } from '../../../lib/markdownLinks.mjs'
-import { minimizeHistory } from '../../../lib/conversationContext.mjs'
+import { mergeContext, minimizeHistory } from '../../../lib/conversationContext.mjs'
 import { isEnglish, languageName } from '../../../lib/language.mjs'
 import { translateMarkdown, translateChipLabels, translationFallbackNote, linkTargets } from '../../../lib/translateAnswer.mjs'
 import { roleRequestOptions } from '../../../lib/roleProfiles.mjs'
@@ -78,6 +78,7 @@ import {
 } from '../../../lib/runtimeConfig.js'
 import { ensureServedModels, servedModelsSnapshot, catalogueStatus } from '../../../lib/modelCatalogue.mjs'
 import { abortWhenDown, modelHealth, probeModel, retryAfterMs, waitForTurn } from '../../../lib/modelHealth.mjs'
+import { isRefreshRequest, savedAnswers, startSavedAnswers, unfitToSave } from '../../../lib/savedAnswers.mjs'
 import { noteFailure, withFailureList, withLookupFailures } from '../../../lib/toolLookups.mjs'
 import { PRIORITY } from '../../../lib/callGate.mjs'
 import { describeRoleModels } from '../../../lib/roleProfiles.mjs'
@@ -7766,7 +7767,12 @@ async function scrnaseqGeneExpressionTool(client, args = {}, context = {}) {
         answer_hint: `${via_region.label} is a region, and VFB's single-cell data is per cell type, not per region; the profile below is for ${label}, the most general cell type of the ${via_region.label} with scRNA-seq clusters in VFB${other_cell_types.length ? ` (also available: ${other_cell_types.map(o => o.label).join(', ')})` : ''}. Say that hop in one clause. Transgene (driver-line) expression in the region is a different question.`
       }
     } : {}),
-    ...matrix
+    ...matrix,
+    // VFB holds levels, not marker calls, and the highest levels are of genes
+    // that every neuron has. Asked for markers, the answer called those markers.
+    ...(/\bmarkers?\b/i.test(context.userMessage || '') ? {
+      not_markers: `VFB records how strongly each gene is expressed in each cluster, not which genes are markers. These are the most highly expressed genes in ${label}; many are high in most neurons, so high expression alone does not make a gene a marker.`
+    } : {})
   })
 }
 
@@ -7911,6 +7917,17 @@ async function findSimilarNeuronsTool(client, args = {}, context = {}) {
     })
   }
 
+  // One neuron's own cell types. Without them its nearest neighbours, which are
+  // the same type, were counted among "the other cell types".
+  let seedClasses = []
+  if (!isClass) {
+    try {
+      const ti = await getTermInfoEvidence(client, id)
+      seedClasses = parseMarkdownLinks(String(ti?.record?.Meta?.Types || '')).filter(c => /^FBbt_/.test(c.target))
+      familyIds = new Set(seedClasses.map(c => c.target))
+    } catch { /* an unnamed seed type degrades the grouping, not the match */ }
+  }
+
   const grouped = groupSimilarByClass(hits, { focusId: isClass ? id : '', focusLabel: label, familyIds: [...familyIds], seedIds: used.map(s => s.id) })
 
   // The dataset axis. Two distinct things the question can want from the same
@@ -7925,15 +7942,8 @@ async function findSimilarNeuronsTool(client, args = {}, context = {}) {
   const wanted = datasetAsked(context.userMessage || '')
   let requestedDataset = null
   if (wanted) {
-    // The seed's own cell types, for "are they annotated as the same type?".
-    // Read from term-info rather than from the hit list, because the seed is NOT
-    // in its own SimilarMorphologyTo result set — the one place its types could
-    // otherwise have come from for free.
-    let seedClasses = []
-    try {
-      const ti = await getTermInfoEvidence(client, id)
-      seedClasses = parseMarkdownLinks(String(ti?.record?.Meta?.Types || '')).filter(c => /^FBbt_/.test(c.target))
-    } catch { /* an unnamed seed type degrades the verdict, not the match */ }
+    // The seed's own types come from its term-info, above: the seed is NOT in its
+    // own SimilarMorphologyTo result set.
     const best = bestHitInDataset(hits, wanted, { seedClasses })
     if (best) {
       requestedDataset = {
@@ -11959,6 +11969,7 @@ async function runRoleHarnessForRequest({ priorMessages, lastAssistantText = '',
       // button; the prose only carries it when the user asked for it.
       reproduction: live.reproduction || null,
       modelUnavailable: Boolean(live.modelUnavailable),
+      lookupsFailed: Boolean(live.lookupsFailed),
       context: live.context
     }
   } finally {
@@ -11967,7 +11978,48 @@ async function runRoleHarnessForRequest({ priorMessages, lastAssistantText = '',
 }
 
 
+/** What the client is given for a finished run, less what belongs to the request. */
+function resultPayload(result) {
+  return {
+    response: result.responseText,
+    images: result.images,
+    graphs: result.graphs,
+    tables: result.tables || [],
+    followOns: result.followOns || [],
+    sources: result.sources || [],
+    terms: result.terms || [],
+    reproduction: result.reproduction || null,
+    // True when the model did not reply and the answer is VFB's data alone,
+    // so that a client can offer to ask again.
+    modelUnavailable: Boolean(result.modelUnavailable),
+    // What this turn resolved, folded into what earlier turns resolved. The
+    // client stores it and posts it back next time; that round trip is the
+    // whole session store.
+    context: result.context || null
+  }
+}
+
+/** Prepare the answer to one of our own example questions (lib/savedAnswers.mjs). */
+async function prepareExample(question) {
+  const startedAt = Date.now()
+  let reason = 'failed'
+  try {
+    const result = await runRoleHarnessForRequest({
+      priorMessages: [], sendEvent: () => {},
+      apiBaseUrl: getConfiguredApiBaseUrl(), apiKey: getConfiguredApiKey(), apiModel: getConfiguredModel(),
+      userMessage: question, scene: {}, context: null, focus: null,
+      signal: AbortSignal.timeout(5 * 60 * 1000)
+    })
+    reason = unfitToSave(result)
+    if (!reason && !savedAnswers.save(question, resultPayload(result))) reason = 'not-an-example'
+  } catch { /* said below; the answer kept before, if any, stands */ }
+  console.log(`[VFBchat] EXAMPLE ANSWER | saved=${!reason} | ${reason ? `reason=${reason} | ` : ''}ms=${Date.now() - startedAt}`)
+  return Response.json({ saved: !reason, reason })
+}
+
 export async function POST(request) {
+  if (isRefreshRequest(request)) return prepareExample(String((await request.json())?.question || ''))
+  startSavedAnswers()
   ensureGovernanceStorage()
   const startTime = Date.now()
   const requestId = createRequestId()
@@ -12139,6 +12191,18 @@ export async function POST(request) {
     }
   }
 
+  const saved = savedAnswers.find({ message, messages, focus, accepts: body.acceptSaved === true, language: priorContext?.lang?.code })
+  if (saved) {
+    return buildSseResponse(async (sendEvent) => {
+      const responseId = `local-${requestId}`
+      await finalizeGovernanceEvent({
+        requestId, responseId, clientIp, startTime, rateCheck, message,
+        responseText: saved.payload.response, imagesCount: saved.payload.images?.length || 0
+      })
+      sendEvent('result', { ...saved.payload, context: mergeContext(priorContext, saved.payload.context), newScene: scene, requestId, responseId, savedAt: saved.savedAt })
+    }, { clientSignal: request.signal })
+  }
+
   return buildSseResponse(async (sendEvent, signal) => {
     // Minimize BEFORE anything else looks at the history. Every prior assistant
     // turn in this product is mostly apparatus — VFB URLs with hover titles,
@@ -12248,21 +12312,7 @@ export async function POST(request) {
       })
 
       sendEvent('result', {
-        response: result.responseText,
-        images: result.images,
-        graphs: result.graphs,
-        tables: result.tables || [],
-        followOns: result.followOns || [],
-        sources: result.sources || [],
-        terms: result.terms || [],
-        reproduction: result.reproduction || null,
-        // True when the model did not reply and the answer is VFB's data alone,
-        // so that a client can offer to ask again.
-        modelUnavailable: Boolean(result.modelUnavailable),
-        // What this turn resolved, folded into what earlier turns resolved. The
-        // client stores it and posts it back next time; that round trip is the
-        // whole session store.
-        context: result.context || null,
+        ...resultPayload(result),
         newScene: scene,
         requestId,
         responseId

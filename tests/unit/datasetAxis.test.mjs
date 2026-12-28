@@ -598,3 +598,10 @@ test('W1.C end to end: "which connectomes have them" runs the query that knows',
     assert.ok(claim.includes(label), `claim should name ${label}; got: ${claim}`)
   }
 })
+
+test('a breakdown of part of the list does not call its figures totals', () => {
+  const row = (id, ds) => ({ id, label: id, dataset: `[${ds}](${ds})` })
+  const rows = [row('VFB_1', 'X'), row('VFB_2', 'Y')]
+  assert.match(summariseDatasetBreakdown({ count: 2, rows }).claim, /^VFB holds 2 registered individuals/)
+  assert.match(summariseDatasetBreakdown({ count: 900, rows }).claim, /^VFB holds 900 .* first 2 listed only.*may be missing/)
+})
