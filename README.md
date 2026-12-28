@@ -55,6 +55,7 @@ Required for production:
 - `ELM_API_KEY` (or `OPENAI_API_KEY` as backward-compatible fallback)
 - `ELM_BASE_URL` (or `OPENAI_BASE_URL`) or `APPROVED_ELM_BASE_URL`
 - `ELM_MODEL` (or `OPENAI_MODEL`) or `APPROVED_ELM_MODEL`
+- `VFB_MODEL_BURST` (default 28) and `VFB_MODEL_CALLS_PER_SECOND` (default 0.5): optional; the gateway's allowance, which model calls are paced to
 - `LOG_ROOT_DIR=/logs`
 
 Optional:

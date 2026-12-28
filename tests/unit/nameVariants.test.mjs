@@ -293,3 +293,33 @@ test('an exact match is never disturbed by the ladder', async () => {
   assert.deepEqual(deps.calls.searches, ['Kenyon cell'])
   assert.equal(r.ledger.terms['Kenyon cell'].id, 'FBbt_00003686')
 })
+
+// --- spelling, and one image against the region ------------------------------
+
+test('a British spelling is tried as FBbt writes it', () => {
+  assert.ok(nameVariants('giant fibre neurons').includes('giant fiber neuron'))
+  assert.ok(nameVariants('suboesophageal zone').includes('subesophageal zone'))
+  assert.ok(!nameVariants('giant fiber neuron').some(v => /fibre/.test(v)))
+})
+
+test('a region named without a stage is the class, not one image of it', async () => {
+  const domain = { short_form: 'VFB_00050314', label: 'Lateral Accessory Lobe', original_label: 'lateral accessory lobe on L3 CNS template, Wood2018', facets_annotation: ['Individual', 'Anatomy', 'Synaptic_neuropil', 'Synaptic_neuropil_domain', 'Larva'] }
+  const lobe = { short_form: 'FBbt_00003681', label: 'adult lateral accessory lobe', facets_annotation: ['Class', 'Anatomy', 'Synaptic_neuropil', 'Adult'] }
+  const ask = async (name, docsFor) => {
+    const r = await runHarness('What connects to it?', {
+      toolDefs: [], models: {}, maxToolRounds: 2,
+      async callStructured({ schemaName }) {
+        return schemaName === 'plan' ? { ok: true, value: { intent: 'other', terms_to_resolve: [name], steps: [] } } : { ok: false }
+      },
+      async callText() { return 'x' },
+      async runTool(tool, args) {
+        if (tool === 'vfb_search_terms') return { response: { docs: docsFor(args.query) } }
+        return { Name: 'x', Id: args.id, SuperTypes: ['Class', 'Anatomy'], Meta: { Name: 'x' }, Queries: [] }
+      }
+    })
+    return Object.values(r.ledger.terms)[0].id
+  }
+  const both = q => (/^adult/.test(q) ? [domain, lobe] : [domain])
+  assert.equal(await ask('Lateral Accessory Lobe', both), 'FBbt_00003681')
+  assert.equal(await ask('Lateral Accessory Lobe', () => [domain]), 'VFB_00050314', 'no such class: the image stands')
+})
