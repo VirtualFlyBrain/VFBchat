@@ -78,6 +78,8 @@ import {
 } from '../../../lib/runtimeConfig.js'
 import { ensureServedModels, servedModelsSnapshot, catalogueStatus } from '../../../lib/modelCatalogue.mjs'
 import { abortWhenDown, modelHealth, probeModel, retryAfterMs, waitForTurn } from '../../../lib/modelHealth.mjs'
+import { noteFailure, withFailureList, withLookupFailures } from '../../../lib/toolLookups.mjs'
+import { PRIORITY } from '../../../lib/callGate.mjs'
 import { describeRoleModels } from '../../../lib/roleProfiles.mjs'
 import { serviceIdentityBlock } from '../../../lib/serviceIdentity.mjs'
 
@@ -1285,7 +1287,19 @@ function getForceRefreshBudget(context) {
   return state.forceRefreshBudget
 }
 
-async function callMcpToolTextWithForceRefresh(client, name, args, { budget } = {}) {
+async function callMcpToolTextWithForceRefresh(client, name, args, options = {}) {
+  try {
+    const text = await callMcpToolTextRefreshing(client, name, args, options)
+    if (FORCE_REFRESH_RETRY_TOOLS.has(name) && isFailedRunQueryPayload(text)) noteFailure(client, name, args)
+    return text
+  } catch (error) {
+    // The caller may well carry on without it, so it is written down here.
+    noteFailure(client, name, args)
+    throw error
+  }
+}
+
+async function callMcpToolTextRefreshing(client, name, args, { budget } = {}) {
   const text = mcpResultToText(await callMcpToolWithRetry(client, name, args))
   if (!FORCE_REFRESH_RETRY_TOOLS.has(name)) return text
   const failed = isFailedRunQueryPayload(text)
@@ -1383,6 +1397,11 @@ async function createMcpClient(server) {
 // session upstream until it timed out server-side — one leaked session per extra
 // concurrent name, per request.
 async function getMcpClientForContext(server, context = {}) {
+  const client = await sharedMcpClient(server, context)
+  return context.lookupFailures ? withFailureList(client, context.lookupFailures) : client
+}
+
+async function sharedMcpClient(server, context = {}) {
   if (!(context.mcpClients instanceof Map)) return createMcpClient(server)
 
   const existing = context.mcpClients.get(server)
@@ -6335,8 +6354,11 @@ async function findGeneticToolsTool(client, args = {}, context = {}) {
   }
 
   let focusTerm = null
+  const focusId = extractCanonicalVfbTermId(requestedFocus)
   try {
-    focusTerm = await findPreferredAnatomyTermForPhrase(client, focus)
+    focusTerm = focusId
+      ? { id: focusId, label: getReadableTermName((await getTermInfoEvidence(client, focusId)).record, focusId) }
+      : await findPreferredAnatomyTermForPhrase(client, focus)
   } catch {
     focusTerm = null
   }
@@ -9061,6 +9083,14 @@ function createBasicGraph(args = {}) {
 }
 
 async function executeFunctionTool(name, args, context = {}) {
+  if (!name.startsWith('vfb_') || MCP_TOOL_ROUTING[name]) return dispatchFunctionTool(name, args, context)
+  // A compound tool: several lookups, of which any may fail unremarked.
+  const lookupFailures = []
+  const out = await dispatchFunctionTool(name, args, { ...context, lookupFailures })
+  return withLookupFailures(out, lookupFailures, name)
+}
+
+async function dispatchFunctionTool(name, args, context = {}) {
   const normalizedArgs = normalizeServerToolArgs(name, args)
   if (name === 'vfb_summarize_neuron_taxonomy') {
     const inferredTaxonomyArgs = inferNeuronTaxonomyArgsFromUserMessage(context.userMessage || '')
@@ -11281,11 +11311,11 @@ async function streamSynthCompletion({ messages, model, apiBaseUrl, apiKey, send
   let toldBusy = false
   while (true) {
     const withinMs = MODEL_BUSY_WAIT_MS - (Date.now() - startedAt)
-    if (modelHealth.pauseLeft() && !toldBusy) {
+    if (modelHealth.pauseLeft(PRIORITY.answer) > 3000 && !toldBusy) {
       toldBusy = true
       sendEvent('status', { message: 'The AI model is busy — waiting for a turn', phase: 'llm' })
     }
-    if (!(await waitForTurn(modelHealth, { withinMs, signal }))) return ''
+    if (!(await waitForTurn(modelHealth, { withinMs, signal, priority: PRIORITY.answer }))) return ''
     if (modelHealth.isDown()) return ''
     const gone = new AbortController()
     const stopWatching = abortWhenDown(modelHealth, () => gone.abort())
