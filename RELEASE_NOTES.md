@@ -4,6 +4,14 @@ This file summarizes the release notes inferred from git tags (tag message/annot
 
 ---
 
+## v4.2.32
+- The chat copes better when it is busy, and no longer mistakes a failed lookup for missing data.
+
+  - If a VFB lookup fails, the chat tries again. If it still fails, the answer says so instead of saying VFB has no data.
+  - Plurals and British spellings are understood in more places, such as "adult lateral horn neurons" and "giant fibre".
+  - "Lateral accessory lobe" now means the adult brain region, not one larval image of it.
+  - Answers are quicker, and when several people ask at once their questions queue instead of failing.
+
 ## v4.2.31
 - "Which neurons are similar to…" now works for broad neuron types.
 
