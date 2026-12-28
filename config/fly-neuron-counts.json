@@ -372,6 +372,19 @@
     "orphan_synapses": "FlyWire: ~93.7% of presynapses attached, only ~44.7% of postsynapses. Larval L1 (manual reconstruction): >99% of neurons complete but only 75% of synaptic sites linked. Both methods lose completeness on thin distal neurites.",
     "one_animal": "Schlegel et al. 2024 found over half of connectome graph edges are not reproducible between FlyWire and hemibrain hemispheres; strong edges are 7-16% of edges but 50-70% of synapses. Cell NUMBERS per type are far more stable (mean difference 0.3 within a brain, 0.7 across brains) — with Kenyon cells a notable exception at ~30% more per hemisphere in FlyWire. They recommend three or more hemispheres before defining a cell type."
   },
+  "vfb_dataset_neurons": {
+    "$comment": "Neurons VFB HOLDS from each connectome release, copied on 2026-12-28 from the dataset pages under www.virtualflybrain.org/docs/data/em/. Not the papers' totals (see connectomes above). Keyed by the release's own VFB dataset id. `with_image` is given where some cells have no image. A row is ignored at runtime once VFB's dataset list disagrees with neurons + glia by more than 0.1%.",
+    "datasets": {
+      "Dorkenwald2023": { "neurons": 139255, "page": "https://www.virtualflybrain.org/docs/data/em/flywire/" },
+      "Bates2026": { "neurons": 145943, "page": "https://www.virtualflybrain.org/docs/data/em/banc/" },
+      "Berg2025a": { "neurons": 166678, "page": "https://www.virtualflybrain.org/docs/data/em/male-cns/" },
+      "Nern2024": { "neurons": 53402, "page": "https://www.virtualflybrain.org/docs/data/em/optic-lobe/" },
+      "Takemura2023a": { "neurons": 23665, "page": "https://www.virtualflybrain.org/docs/data/em/manc/" },
+      "Xu2020NeuronsV1point2point1": { "neurons": 22705, "page": "https://www.virtualflybrain.org/docs/data/em/hemibrain/" },
+      "FANC1816": { "neurons": 20036, "glia": 1969, "with_image": 19047, "page": "https://www.virtualflybrain.org/docs/data/em/fanc/" },
+      "Maniates_Selvin2020": { "neurons": 2029, "page": "https://www.virtualflybrain.org/docs/data/em/fanc/" }
+    }
+  },
   "dataset_images_are_not_neurons": {
     "$comment": "Empirical disproof of the 'aligned images ~= neurons' shortcut, measured 2026-08-11.",
     "ratios": {
