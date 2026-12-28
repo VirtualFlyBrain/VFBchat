@@ -4,6 +4,13 @@ This file summarizes the release notes inferred from git tags (tag message/annot
 
 ---
 
+## v4.2.31
+- "Which neurons are similar to…" now works for broad neuron types.
+
+  - Questions about types such as Kenyon cells, T4 neurons and mAL neurons get an answer. Before, the chat could say VFB had none to compare.
+  - Neurons of the type you asked about are no longer also listed as other similar types.
+  - "mAL neurons" is read as the fru-mAL type, and the chat says when two names mean the same type.
+
 ## v4.2.30
 - Neuron counts for connectomes are now right.
 
