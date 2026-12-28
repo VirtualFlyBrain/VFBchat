@@ -11,3 +11,10 @@ test('a full stop inside a sentence does not end it', () => {
   assert.equal(claims.length, 1)
   assert.match(claims[0].text, /^VFB does not hold .* for this type\.$/)
 })
+
+test('an answer in which the model argues with itself is noticed', async () => {
+  const { thinksAloud } = await import('../../lib/orchestrator.mjs')
+  assert.ok(thinksAloud("It is X. Let's re-read carefully. The list has Y."))
+  assert.ok(thinksAloud('It is X. Wait, looking at the list, it is Y.'))
+  for (const fine of ['Kenyon cells project to the lobes.', 'Let me know if you need more.', 'Cells wait, then divide.']) assert.ok(!thinksAloud(fine), fine)
+})

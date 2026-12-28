@@ -17,6 +17,7 @@ test('the wording settles the plan for a question about one thing', () => {
     ['What are the strongest inputs to giant fibre neurons?', 'partners: giant fibre neurons'],
     ['Which split-GAL4 lines label gamma Kenyon cells?', 'splits: gamma Kenyon cells'],
     ['What genes are expressed in the antennal lobe?', 'genes: antennal lobe'],
+    ['What are the marker genes for dopaminergic neurons?', 'genes: dopaminergic neurons'],
     ['Which genes do T4 neurons express?', 'genes: T4 neurons'],
     ['What are the inputs to AN neurons?', 'partners: AN neurons']
   ]) assert.equal(read(q), want, q)
@@ -94,4 +95,13 @@ test('no single-cell data is something VFB says, so the answer may say it', asyn
   const r = await runHarness('What genes are expressed in Kenyon cells?', d)
   assert.match(r.answer, /^VFB does not currently hold single-cell data \(e\.g\., scRNA-seq clusters\) for Kenyon cell\.$/)
   assert.ok(!d.calls.includes('plan'))
+})
+
+test('expression levels are not passed off as marker genes', async () => {
+  const d = deps()
+  d.toolDefs.push({ name: 'vfb_scrnaseq_gene_expression', purpose: 'x', parameters: { type: 'object', required: ['neuron_type'], properties: { neuron_type: { type: 'string' } } } })
+  const run = d.runTool
+  d.runTool = async (n, a) => (n === 'vfb_scrnaseq_gene_expression' ? { tool: n, has_scrnaseq: true, not_markers: 'VFB records levels, not which genes are markers.', genes: [{ symbol: 'ple' }, { symbol: 'Vmat' }] } : run(n, a))
+  const { ledger } = await runHarness('What are the marker genes for Kenyon cells?', d)
+  assert.ok(ledger.evidence.some(e => /not which genes are markers\. In order of peak level: ple, Vmat/.test(e.claim)))
 })

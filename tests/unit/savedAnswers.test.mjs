@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { EXAMPLE_QUESTIONS } from '../../lib/exampleQuestions.mjs'
+import { EXAMPLE_QUESTIONS, WORKSHOP_QUESTIONS } from '../../lib/exampleQuestions.mjs'
 import { createSavedAnswers, exampleAsked, isRefreshRequest, refreshAll, startSavedAnswers, unfitToSave, REFRESH_HEADER } from '../../lib/savedAnswers.mjs'
 
 const [example] = EXAMPLE_QUESTIONS
@@ -15,16 +15,18 @@ test('only our own questions are ever kept', () => {
   assert.equal(exampleAsked(''), '')
 })
 
-test('a kept answer goes only to a client that can say so, as the first question, while it is recent', () => {
+test('a kept answer goes only to a client that can say so, once, while it is recent', () => {
   let t = 0
   const s = createSavedAnswers({ now: () => t })
   s.save(example, { response: 'x' })
-  const one = [{ role: 'assistant' }, { role: 'user' }]
+  const one = [{ role: 'assistant' }, { role: 'user', content: example }]
   const ask = o => s.find({ message: example, messages: one, accepts: true, ...o })
   assert.equal(ask().payload.response, 'x')
   assert.equal(ask().savedAt, new Date(0).toISOString())
   assert.equal(ask({ accepts: false }), null, 'another client')
-  assert.equal(ask({ messages: [...one, { role: 'assistant' }, { role: 'user' }] }), null, 'asked again')
+  assert.equal(ask({ messages: [...one, { role: 'assistant' }, { role: 'user', content: example }] }), null, 'asked again')
+  assert.equal(ask({ messages: [{ role: 'user', content: 'What is the medulla?' }, ...one] }).payload.response, 'x', 'later in a chat')
+  assert.equal(ask({ language: 'fa' }), null, 'a chat in Persian')
   assert.equal(ask({ focus: { id: 'x' } }), null)
   t = 4 * DAY
   assert.equal(ask(), null, 'too old')
@@ -33,7 +35,7 @@ test('a kept answer goes only to a client that can say so, as the first question
 test('an answer with something wrong is not kept for everybody', () => {
   const good = { ok: true, responseText: 'Kenyon cells are neurons. '.repeat(12) }
   assert.equal(unfitToSave(good), '')
-  for (const bad of [null, { ok: false }, { ...good, modelUnavailable: true }, { ...good, lookupsFailed: true }, { ...good, responseText: 'Short.' }, { ...good, responseText: `${good.responseText} I could not match "DA1" to a VFB term.` }]) {
+  for (const bad of [null, { ok: false }, { ...good, modelUnavailable: true }, { ...good, lookupsFailed: true }, { ...good, responseText: 'Short.' }, { ...good, responseText: `${good.responseText} Wait, looking at the list, the id is not there.` }, { ...good, responseText: `${good.responseText} I could not match "DA1" to a VFB term.` }]) {
     assert.notEqual(unfitToSave(bad), '')
   }
 })
@@ -63,4 +65,9 @@ test('they are prepared one at a time, and the ones that fail are reported', asy
   const failed = await refreshAll({ questions: ['a', 'b', 'c'], gapMs: 7, wait: async ms => order.push(ms), ask: async q => { order.push(q); if (q === 'b') throw new Error('x'); return q !== 'c' } })
   assert.deepEqual(order, ['a', 7, 'b', 7, 'c'])
   assert.deepEqual(failed, ['b', 'c'])
+})
+
+test('every question is an example once', () => {
+  const all = [...EXAMPLE_QUESTIONS, ...WORKSHOP_QUESTIONS]
+  assert.equal(new Set(all.map(exampleAsked)).size, all.length)
 })

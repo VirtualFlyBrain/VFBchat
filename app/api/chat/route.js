@@ -7767,7 +7767,12 @@ async function scrnaseqGeneExpressionTool(client, args = {}, context = {}) {
         answer_hint: `${via_region.label} is a region, and VFB's single-cell data is per cell type, not per region; the profile below is for ${label}, the most general cell type of the ${via_region.label} with scRNA-seq clusters in VFB${other_cell_types.length ? ` (also available: ${other_cell_types.map(o => o.label).join(', ')})` : ''}. Say that hop in one clause. Transgene (driver-line) expression in the region is a different question.`
       }
     } : {}),
-    ...matrix
+    ...matrix,
+    // VFB holds levels, not marker calls, and the highest levels are of genes
+    // that every neuron has. Asked for markers, the answer called those markers.
+    ...(/\bmarkers?\b/i.test(context.userMessage || '') ? {
+      not_markers: `VFB records how strongly each gene is expressed in each cluster, not which genes are markers. These are the most highly expressed genes in ${label}; many are high in most neurons, so high expression alone does not make a gene a marker.`
+    } : {})
   })
 }
 
@@ -7912,6 +7917,17 @@ async function findSimilarNeuronsTool(client, args = {}, context = {}) {
     })
   }
 
+  // One neuron's own cell types. Without them its nearest neighbours, which are
+  // the same type, were counted among "the other cell types".
+  let seedClasses = []
+  if (!isClass) {
+    try {
+      const ti = await getTermInfoEvidence(client, id)
+      seedClasses = parseMarkdownLinks(String(ti?.record?.Meta?.Types || '')).filter(c => /^FBbt_/.test(c.target))
+      familyIds = new Set(seedClasses.map(c => c.target))
+    } catch { /* an unnamed seed type degrades the grouping, not the match */ }
+  }
+
   const grouped = groupSimilarByClass(hits, { focusId: isClass ? id : '', focusLabel: label, familyIds: [...familyIds], seedIds: used.map(s => s.id) })
 
   // The dataset axis. Two distinct things the question can want from the same
@@ -7926,15 +7942,8 @@ async function findSimilarNeuronsTool(client, args = {}, context = {}) {
   const wanted = datasetAsked(context.userMessage || '')
   let requestedDataset = null
   if (wanted) {
-    // The seed's own cell types, for "are they annotated as the same type?".
-    // Read from term-info rather than from the hit list, because the seed is NOT
-    // in its own SimilarMorphologyTo result set — the one place its types could
-    // otherwise have come from for free.
-    let seedClasses = []
-    try {
-      const ti = await getTermInfoEvidence(client, id)
-      seedClasses = parseMarkdownLinks(String(ti?.record?.Meta?.Types || '')).filter(c => /^FBbt_/.test(c.target))
-    } catch { /* an unnamed seed type degrades the verdict, not the match */ }
+    // The seed's own types come from its term-info, above: the seed is NOT in its
+    // own SimilarMorphologyTo result set.
     const best = bestHitInDataset(hits, wanted, { seedClasses })
     if (best) {
       requestedDataset = {
@@ -12182,7 +12191,7 @@ export async function POST(request) {
     }
   }
 
-  const saved = savedAnswers.find({ message, messages, focus, accepts: body.acceptSaved === true })
+  const saved = savedAnswers.find({ message, messages, focus, accepts: body.acceptSaved === true, language: priorContext?.lang?.code })
   if (saved) {
     return buildSseResponse(async (sendEvent) => {
       const responseId = `local-${requestId}`
@@ -12190,7 +12199,7 @@ export async function POST(request) {
         requestId, responseId, clientIp, startTime, rateCheck, message,
         responseText: saved.payload.response, imagesCount: saved.payload.images?.length || 0
       })
-      sendEvent('result', { ...saved.payload, newScene: scene, requestId, responseId, savedAt: saved.savedAt })
+      sendEvent('result', { ...saved.payload, context: mergeContext(priorContext, saved.payload.context), newScene: scene, requestId, responseId, savedAt: saved.savedAt })
     }, { clientSignal: request.signal })
   }
 
