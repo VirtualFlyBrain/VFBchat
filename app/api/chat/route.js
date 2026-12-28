@@ -12053,6 +12053,34 @@ export async function POST(request) {
     )
   }
 
+  const body = await request.json()
+  const messages = Array.isArray(body.messages) ? body.messages : []
+  const scene = body.scene || {}
+  // Conversation state the client carries for us. The server holds no session,
+  // so the only way an id resolved on turn 1 can be known on turn 2 is for the
+  // client to hand it back — which also means it is untrusted, and neither of
+  // these is used before sanitizeContext / detectFocusPlan has validated it.
+  const priorContext = body.context || null
+  const focus = body.focus || null
+  let message = typeof messages[messages.length - 1]?.content === 'string'
+    ? messages[messages.length - 1].content
+    : ''
+
+  // Before the daily limit, because it costs nothing: a workshop shares one
+  // address, and twenty people opening its six session pages, each of which asks
+  // an example by itself, would use up the hundred questions of the whole room.
+  const saved = savedAnswers.find({ message, messages, focus, accepts: body.acceptSaved === true, language: priorContext?.lang?.code })
+  if (saved) {
+    return buildSseResponse(async (sendEvent) => {
+      const responseId = `local-${requestId}`
+      await finalizeGovernanceEvent({
+        requestId, responseId, clientIp, startTime, rateCheck, message,
+        responseText: saved.payload.response, imagesCount: saved.payload.images?.length || 0
+      })
+      sendEvent('result', { ...saved.payload, context: mergeContext(priorContext, saved.payload.context), newScene: scene, requestId, responseId, savedAt: saved.savedAt })
+    }, { clientSignal: request.signal })
+  }
+
   rateCheck = checkAndIncrement(clientIp)
   if (!rateCheck.allowed) {
     const responseId = `local-${requestId}`
@@ -12072,19 +12100,6 @@ export async function POST(request) {
 
     return createImmediateErrorResponse(message, requestId, responseId)
   }
-
-  const body = await request.json()
-  const messages = Array.isArray(body.messages) ? body.messages : []
-  const scene = body.scene || {}
-  // Conversation state the client carries for us. The server holds no session,
-  // so the only way an id resolved on turn 1 can be known on turn 2 is for the
-  // client to hand it back — which also means it is untrusted, and neither of
-  // these is used before sanitizeContext / detectFocusPlan has validated it.
-  const priorContext = body.context || null
-  const focus = body.focus || null
-  let message = typeof messages[messages.length - 1]?.content === 'string'
-    ? messages[messages.length - 1].content
-    : ''
 
   if (!message.trim()) {
     const responseId = `local-${requestId}`
@@ -12189,18 +12204,6 @@ export async function POST(request) {
 
       return createImmediateResultResponse(clarificationMessage, requestId, responseId)
     }
-  }
-
-  const saved = savedAnswers.find({ message, messages, focus, accepts: body.acceptSaved === true, language: priorContext?.lang?.code })
-  if (saved) {
-    return buildSseResponse(async (sendEvent) => {
-      const responseId = `local-${requestId}`
-      await finalizeGovernanceEvent({
-        requestId, responseId, clientIp, startTime, rateCheck, message,
-        responseText: saved.payload.response, imagesCount: saved.payload.images?.length || 0
-      })
-      sendEvent('result', { ...saved.payload, context: mergeContext(priorContext, saved.payload.context), newScene: scene, requestId, responseId, savedAt: saved.savedAt })
-    }, { clientSignal: request.signal })
   }
 
   return buildSseResponse(async (sendEvent, signal) => {
