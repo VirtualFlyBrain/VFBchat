@@ -40,7 +40,7 @@ import { parseSplitRows, parseStockRows, intersectSplitStocks } from '../../../l
 import { pickSeedIndividuals, subtypeIds, parseSimilarityHits, groupSimilarByClass } from '../../../lib/similarNeurons.mjs'
 import { datasetAsked, groupHitsByDataset, bestHitInDataset } from '../../../lib/datasetAxis.mjs'
 import { parseMarkdownLinks } from '../../../lib/markdownLinks.mjs'
-import { minimizeHistory } from '../../../lib/conversationContext.mjs'
+import { mergeContext, minimizeHistory } from '../../../lib/conversationContext.mjs'
 import { isEnglish, languageName } from '../../../lib/language.mjs'
 import { translateMarkdown, translateChipLabels, translationFallbackNote, linkTargets } from '../../../lib/translateAnswer.mjs'
 import { roleRequestOptions } from '../../../lib/roleProfiles.mjs'
