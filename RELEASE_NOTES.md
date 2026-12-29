@@ -4,6 +4,12 @@ This file summarizes the release notes inferred from git tags (tag message/annot
 
 ---
 
+## v4.2.34
+- The chat no longer says a name is unknown when VFB's search has failed.
+
+  - A failed search is tried again.
+  - If it still fails, the answer says the lookup did not finish and suggests asking again.
+
 ## v4.2.33
 - Example questions now answer at once, and common questions are quicker.
 
