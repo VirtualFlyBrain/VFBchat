@@ -4,6 +4,15 @@ This file summarizes the release notes inferred from git tags (tag message/annot
 
 ---
 
+## v4.2.33
+- Example questions now answer at once, and common questions are quicker.
+
+  - The examples on the welcome screen and the VFB workshop site have answers prepared daily. Each shows its date and can be asked again. Users' questions are not saved.
+  - Common questions, such as "What neurons are similar to…", start their lookup straight away.
+  - Similarity answers name individual neurons and their VFB IDs when asked.
+  - Gene expression answers no longer describe highly expressed genes as markers.
+  - Every VFB neuron ID is recognised, including those without digits.
+
 ## v4.2.32
 - The chat copes better when it is busy, and no longer mistakes a failed lookup for missing data.
 
