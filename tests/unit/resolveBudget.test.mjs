@@ -161,7 +161,7 @@ test('a truncated lookup is reported as an abandoned search, never as an empty o
   await runHarness('How are Kenyon cells classified in VFB?', deps)
 
   const prompt = messages.join('\n')
-  assert.match(prompt, /too slow to finish/)
+  assert.match(prompt, /did not finish/)
   assert.match(prompt, /says NOTHING about whether VFB holds this term/)
   assert.ok(!/returned nothing at all for this wording/.test(prompt),
     'the completed-and-empty wording must not appear for a lookup that did not complete')
@@ -179,6 +179,6 @@ test('a genuinely empty search keeps its own wording', async () => {
 
   const prompt = messages.join('\n')
   assert.match(prompt, /returned nothing at all for this wording/)
-  assert.ok(!/too slow to finish/.test(prompt))
+  assert.ok(!/did not finish/.test(prompt))
   assert.ok(!/asking again is likely to work/.test(prompt))
 })
